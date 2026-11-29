@@ -13,6 +13,8 @@
 #include "vnav.h"      // VestaCore: the next manoeuvre as VestaHome is told it, its sign
 #include "vfont.h"     // VestaCore: the fonts
 #include "vtouch.h"    // VestaCore: the finger on the resistive panel, filtered
+#include "vtheme.h"    // VestaCore: the accents' table (kVAccents)
+#include "vkbd.h"      // VestaCore: the keyboard's keys (one for every program; its long press: the others)
 static const wchar_t* const kRelease = L"2.2";   // raise by hand: minor - significant changes, major - big releases
 
 // ---------------------------------------------------------------- UI layout
@@ -85,7 +87,7 @@ static COLORREF       kOrange  = RGB(0xff, 0x6b, 0x1a);
 static const COLORREF kHair    = RGB(64, 68, 77);         // night: a card's 1 px edge over the dark map
 
 enum { TIMER_TICK = 1, TIMER_USER = 2, TIMER_DOCK = 3, TIMER_LONG = 4, TIMER_DISK = 5, TIMER_GLIDE = 6, TIMER_FLING = 7, TIMER_ZOOM = 8,
-       TIMER_TILT = 10, TIMER_REST = 11, kTiltFrameMs = 60 };   // (9: say.cpp's TIMER_VOICE)
+       TIMER_TILT = 10, TIMER_REST = 11, TIMER_KBHOLD = 12, kTiltFrameMs = 60 };   // (9: say.cpp's TIMER_VOICE)
 static const UINT kUserDelayMs = 900;    // wait for the user to stop pressing buttons
 
 // GPS button modes (g_cfg.follow)
@@ -236,7 +238,7 @@ static bool       s_search;
 static bool       s_showHits;       // the places found instead of the keyboard
 // The query and its cursor - VestaHome's keyboard (VestaCore vkeys; the user 2026-10-29: a cursor to move): its
 // keys, the cursor put and dragged by the finger on the field, the text scrolled to keep the cursor in sight.
-static VKeys      s_kb;
+static VKbd       s_vkb;   // the search's keyboard (VestaCore vkbd, its text s_vkb.k; ids as K_*: letters row * 16 + col)
 static int        s_kbPressed = -1;
 enum { kQueryCap = 120 };   // (SearchStart: 256 bytes of UTF-8 - 120 Russian letters fit)
 enum { K_SHIFT = 100, K_LANG, K_SPACE, K_BS, K_FIND, K_BACK, K_FIELD, K_PANEL, K_HIT = 200 };
@@ -1871,13 +1873,10 @@ static void AccentSet(COLORREF c)
         InvalidateRect(s_wnd, NULL, FALSE);
 }
 
-// Without VestaHome running: its setting (a Lada Vesta paint code, VestaHome's kAccents) in its ini next to us
+// Without VestaHome running: its setting (a Lada Vesta paint code, VestaCore vtheme's table) in its ini next to us
 // (\SDMMC\OSMapsCE and \SDMMC\VestaHome; the PC: the repos side by side).
 static void AccentFromIni()
 {
-    static const struct { int code; COLORREF c; } kAcc[] = { { 130, RGB(0xff, 0x6b, 0x1a) }, { 195, RGB(0xdc, 0x3c, 0x3c) },
-        { 247, RGB(0xc3, 0xb8, 0x9c) }, { 372, RGB(0x72, 0xc0, 0x59) }, { 476, RGB(0x4f, 0x7a, 0xca) },
-        { 619, RGB(0xab, 0xba, 0xd8) }, { 691, RGB(0xee, 0xee, 0xee) } };
     // VestaHome on \ResidentFlash (since 2026-10-27), or an older install beside us on \SDMMC; the PC: the repos
     static const wchar_t* kIni[3] = { L"\\ResidentFlash\\VestaHome\\VestaHome.ini", L"..\\VestaHome\\VestaHome.ini",
                                       L"..\\..\\VestaHome\\VestaHome\\VestaHome\\VestaHome.ini" };
@@ -1901,12 +1900,8 @@ static void AccentFromIni()
             return;
         }
         buf[len] = 0;
-        const char* k = strstr(buf, "\nscreen.accent=");
-        int code = k ? atoi(k + 15) : 130;
+        kOrange = VThemeAccentColor(VThemeAccentCode(buf));   // (before the signs are loaded)
         free(buf);
-        for (int i = 0; i < (int)(sizeof(kAcc) / sizeof(kAcc[0])); i++)
-            if (kAcc[i].code == code)
-                kOrange = kAcc[i].c;   // (before the signs are loaded)
         return;
     }
 }
@@ -4843,7 +4838,7 @@ enum { kHitRows = 5 };   // (the panel beside the map: design v3)
 // The favourites the query names (the user 2026-11-21: the search finds them too) - the list's first rows.
 static int FavFound(int* idx)
 {
-    return s_showFavs ? 0 : VFavsFind(&s_favs, s_kb.text, idx, VFAV_MAX);
+    return s_showFavs ? 0 : VFavsFind(&s_favs, s_vkb.k.text, idx, VFAV_MAX);
 }
 
 // The list scrolls (the user 2026-11-21: favourites past the fifth could not be chosen): s_listTop - the first row
@@ -4933,20 +4928,7 @@ static bool SearchRect(int id, RECT* r)
         SetRect(r, 76, 6, s_cw - 12, 50);
         return true;
     }
-    int row, col;
-    if (id >= K_SHIFT && id <= K_FIND) {   // the bottom row: Shift, language, space, backspace, find
-        static const int x[6] = { 8, 128, 248, 518, 638, 792 };   // (the find key wider: СОХРАНИТЬ with room)
-        int k = id - K_SHIFT;
-        SetRect(r, x[k], kKbY + 4 * kKbRowH, x[k + 1] - 6, kKbY + 5 * kKbRowH - 6);
-        return true;
-    }
-    row = id / 16;
-    col = id % 16;
-    if (row > 3 || col >= VKeysRowLen(&s_kb, row))
-        return false;
-    int n = VKeysRowLen(&s_kb, row), w = (784 - (n - 1) * 6) / n, x0 = 8 + (784 - (n * w + (n - 1) * 6)) / 2;
-    SetRect(r, x0 + col * (w + 6), kKbY + row * kKbRowH, x0 + col * (w + 6) + w, kKbY + (row + 1) * kKbRowH - 6);
-    return true;
+    return id <= K_FIND && VKbdKeyRect(&s_vkb, id, r);   // the keys (K_SHIFT..K_FIND are vkbd's VKB_SHIFT..VKB_OK)
 }
 
 static int HitSearch(int x, int y)   // (the panel last: under its rows)
@@ -5086,32 +5068,32 @@ static void FavAddrTick()   // each second: the next favourite without its addre
 static void FavNamed()   // the keyboard's name for the new favourite (or the card's one): kept
 {
     char u[VFAV_NAME * 3];
-    WideCharToMultiByte(CP_UTF8, 0, s_kb.text, -1, u, sizeof(u), NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, s_vkb.k.text, -1, u, sizeof(u), NULL, NULL);
     if (s_favRename >= 0) {
-        int i = VFavsRename(&s_favs, s_favRename, s_kb.text);
+        int i = VFavsRename(&s_favs, s_favRename, s_vkb.k.text);
         FavRenameDone(i >= 0 ? i : s_favRename);
         if (i >= 0) {
             FavsSave();
             Log("favs: renamed \"%s\"", u);
         }
-    } else if (s_kb.text[0] && (s_favEdit = VFavsAdd(&s_favs, s_kb.text, s_lpLat, s_lpLon)) >= 0) {
+    } else if (s_vkb.k.text[0] && (s_favEdit = VFavsAdd(&s_favs, s_vkb.k.text, s_lpLat, s_lpLon)) >= 0) {
         if (!FavAddrOf(s_favEdit))   // (the card's address: the point's own)
             FavsSave();   // (its card at once: the sign chosen there - the user 2026-11-03: not by the name)
         Log("favs: \"%s\" %.5f, %.5f", u, s_lpLat, s_lpLon);
     }
     s_favName = false;
     s_search = false;
-    VKeysOpen(&s_kb, L"", kQueryCap);
+    VKeysOpen(&s_vkb.k, L"", kQueryCap);
 }
 
 static void OnSearchKey(int id)
 {
-    int n = (int)wcslen(s_kb.text), c = s_kb.cur < n ? s_kb.cur : n;
+    int n = (int)wcslen(s_vkb.k.text), c = s_vkb.k.cur < n ? s_vkb.k.cur : n;
     if (id == K_BACK && s_favName) {   // no name: no favourite (renaming: the name kept, its card again)
         FavRenameDone(s_favRename);
         s_favName = false;
         s_search = false;
-        VKeysOpen(&s_kb, L"", kQueryCap);
+        VKeysOpen(&s_vkb.k, L"", kQueryCap);
     } else if (id == K_BACK) {
         if (s_showHits)
             s_showHits = s_showFavs = false;
@@ -5126,14 +5108,14 @@ static void OnSearchKey(int id)
         s_showHits = s_showFavs = false;
         s_fitDone = false;
     } else if (id == K_SHIFT) {
-        s_kb.shift = !s_kb.shift;
+        s_vkb.k.shift = !s_vkb.k.shift;
     } else if (id == K_LANG) {
-        s_kb.en = !s_kb.en;
+        s_vkb.k.en = !s_vkb.k.en;
     } else if (id == K_SPACE) {
-        if (c > 0 && s_kb.text[c - 1] != L' ' && s_kb.text[c] != L' ')   // (no doubled spaces, none first)
-            VKeysType(&s_kb, L' ');
+        if (c > 0 && s_vkb.k.text[c - 1] != L' ' && s_vkb.k.text[c] != L' ')   // (no doubled spaces, none first)
+            VKeysType(&s_vkb.k, L' ');
     } else if (id == K_BS) {
-        VKeysBack(&s_kb);
+        VKeysBack(&s_vkb.k);
     } else if (id == K_FIND && s_favName) {
         FavNamed();
     } else if (id == K_FIND && n) {
@@ -5143,7 +5125,7 @@ static void OnSearchKey(int id)
         s_listTop = 0;
         s_showHits = true;
         s_fitDone = false;
-        SearchStart(s_kb.text, lon, lat);   // (the query is in the log as the request's URL)
+        SearchStart(s_vkb.k.text, lon, lat);   // (the query is in the log as the request's URL)
     } else if (id >= K_HIT) {
         SearchHit hit;
         const SearchHit* h = ListHit(id - K_HIT, &hit) ? &hit : NULL;
@@ -5160,7 +5142,7 @@ static void OnSearchKey(int id)
             RouteToHit(h);
         }
     } else if (id / 16 < 4) {
-        VKeysType(&s_kb, VKeysChar(&s_kb, id / 16, id % 16));
+        VKeysType(&s_vkb.k, VKeysChar(&s_vkb.k, id / 16, id % 16));
     }
     InvalidateRect(s_wnd, NULL, FALSE);
 }
@@ -5174,7 +5156,7 @@ static void Bar(HDC dc, int x, int y, int w, int h, COLORREF c)   // the cursor'
 // The query on the field from the part in sight, the cursor (keyboard shown) where it is, "‹ ›" where more is
 static void DrawQuery(HDC dc, const RECT& r)
 {
-    if (!s_kb.text[0]) {
+    if (!s_vkb.k.text[0]) {
         Text(dc, s_fontBig, kTextDim, kFieldX, r.top, kFieldR, r.bottom, DT_LEFT,
              s_showHits ? L"" : s_favName ? L"Короткое имя: Дом, Работа…" : L"Адрес или место");
         if (!s_showHits)
@@ -5182,15 +5164,15 @@ static void DrawQuery(HDC dc, const RECT& r)
         return;
     }
     HGDIOBJ of = SelectObject(dc, s_fontBig);
-    int cx = kFieldX + VKeysLayout(&s_kb, dc, kFieldR - kFieldX);
+    int cx = kFieldX + VKeysLayout(&s_vkb.k, dc, kFieldR - kFieldX);
     SelectObject(dc, of);
     wchar_t shown[VKEYS_MAX];
-    wcsncpy(shown, s_kb.text + s_kb.view, s_kb.visN);
-    shown[s_kb.visN] = 0;
+    wcsncpy(shown, s_vkb.k.text + s_vkb.k.view, s_vkb.k.visN);
+    shown[s_vkb.k.visN] = 0;
     Text(dc, s_fontBig, kText, kFieldX, r.top, kFieldR + 8, r.bottom, DT_LEFT, shown);
-    if (s_kb.view > 0)
+    if (s_vkb.k.view > 0)
         Text(dc, s_fontBig, kOrange, r.left + 2, r.top, kFieldX, r.bottom, DT_CENTER, L"‹");
-    if (s_kb.view + s_kb.visN < (int)wcslen(s_kb.text))
+    if (s_vkb.k.view + s_vkb.k.visN < (int)wcslen(s_vkb.k.text))
         Text(dc, s_fontBig, kOrange, kFieldR, r.top, r.right, r.bottom, DT_CENTER, L"›");
     if (!s_showHits)
         Bar(dc, cx - 1, r.top + 8, 3, r.bottom - r.top - 16, kOrange);
@@ -5269,7 +5251,7 @@ static void DrawHits(HDC dc)   // the found places beside the map (design v3), n
     Hairline(dc, box, 20);
     HitsRect(K_FIELD, &r);
     Tile(dc, r, kPanel2, kOrange, 22);
-    Text(dc, s_fontBig, kText, r.left + 16, r.top, r.right - 12, r.bottom, DT_LEFT, s_showFavs ? L"Избранное" : s_kb.text);
+    Text(dc, s_fontBig, kText, r.left + 16, r.top, r.right - 12, r.bottom, DT_LEFT, s_showFavs ? L"Избранное" : s_vkb.k.text);
     if (HitsMessage(dc))
         return;
     double lon, lat;
@@ -5341,23 +5323,14 @@ static void DrawSearch(HDC dc)
         }
         return;
     }
-    static const wchar_t* kBottom[5] = { L"Aa", NULL, L"ПРОБЕЛ", L"СТЕРЕТЬ", L"НАЙТИ" };
-    const wchar_t* find = s_favName ? L"СОХРАНИТЬ" : L"НАЙТИ";
-    for (int id = 0; id <= K_FIND; id++) {
-        if (!SearchRect(id, &r))
-            continue;
-        bool lit = s_kbPressed == id || (id == K_FIND && s_kb.text[0]) ||
-                   (id == K_SHIFT && s_kb.shift);
-        wchar_t cap[16] = { 0 };   // (СОХРАНИТЬ: 9 letters - 8 overran it)
-        if (id < K_SHIFT)
-            cap[0] = VKeysChar(&s_kb, id / 16, id % 16);
-        else
-            wcsncpy(cap, id == K_LANG ? (s_kb.en ? L"РУС" : L"ENG") : id == K_FIND ? find : kBottom[id - K_SHIFT], 15);
-        COLORREF kc = lit ? kOrange : kPanel2;
-        Tile(dc, r, kc, kc, 16);
-        Text(dc, id < K_SHIFT ? s_fontBig : s_fontLabel, lit ? kInk : kText, r.left, r.top, r.right, r.bottom,
-             DT_CENTER, cap);
-    }
+    // the keys: vkbd's (the others on the corners, a long press - their bubble; the user 2026-11-28: "не вижу доп
+    // символов")
+    s_vkb.ok = s_favName ? L"СОХРАНИТЬ" : L"НАЙТИ";
+    s_vkb.okLit = s_vkb.k.text[0] != 0;
+    if (!s_vkb.bn)
+        s_vkb.pressed = s_kbPressed >= 0 && s_kbPressed <= K_FIND ? s_kbPressed : VKB_NONE;
+    VKbdLook l = { kPanel2, kPanel2, kOrange, kInk, kText, kTextDim, kLine, s_fontBig, s_fontSmall, s_fontLabel };
+    VKbdDraw(dc, &s_vkb, &l);
 }
 
 // ---- the route editor
@@ -5888,7 +5861,7 @@ static void FavRenameStart(int i)   // the keyboard, its name in it (FavRenameDo
     s_favRename = i;
     s_favName = true;
     s_showHits = s_showFavs = false;
-    VKeysOpen(&s_kb, s_favs.f[i].name, VFAV_NAME - 1);
+    VKeysOpen(&s_vkb.k, s_favs.f[i].name, VFAV_NAME - 1);
     s_search = true;
 }
 
@@ -6272,7 +6245,7 @@ static void OnOverMap(int id)
         s_lpMenu = false;
         s_favName = true;
         s_showHits = s_showFavs = false;
-        VKeysOpen(&s_kb, L"", VFAV_NAME - 1);
+        VKeysOpen(&s_vkb.k, L"", VFAV_NAME - 1);
         s_search = true;
     } else if (id == M_STOP_OUT || id == M_STOP_UP) {   // the stop out / one earlier, the route again
         RoutePlan* p = RoutePlanGet();
@@ -6878,7 +6851,7 @@ static void RouteAsked()
 
 static void OnCreate(HWND hwnd)
 {
-    VKeysOpen(&s_kb, L"", kQueryCap);
+    VKeysOpen(&s_vkb.k, L"", kQueryCap);
     {
         wchar_t path[MAX_PATH];
         PathInDir(path, L"favorites.txt");
@@ -7193,9 +7166,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         cmd[n] = 0;
         return VhReceive(cmd);
     }
-    case WM_CREATE:
+    case WM_CREATE: {
+        RECT kb = { 8, kKbY, 792, kKbY + 5 * kKbRowH };   // the search's keys (their text: VKeysOpen at each search)
+        VKbdInit(&s_vkb, kb, L"НАЙТИ");
         OnCreate(hwnd);
         return 0;
+    }
 
     case WM_DESTROY:
         OnDestroy(hwnd);
@@ -7237,6 +7213,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 FollowGps();
                 if (FrameSig() != s_paintSig)
                     InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+        if (wp == TIMER_KBHOLD) {   // a letter held: its others in a bubble over it
+            KillTimer(hwnd, TIMER_KBHOLD);
+            if (s_search && s_kbPressed >= 0 && s_kbPressed < K_SHIFT) {
+                s_vkb.pressed = s_kbPressed;
+                VKbdHold(&s_vkb);
+                InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
         }
@@ -7373,7 +7358,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             else if (wp == 13)
                 OnSearchKey(K_FIND);
             else if (wp >= 32) {
-                VKeysType(&s_kb, (wchar_t)wp);
+                VKeysType(&s_vkb.k, (wchar_t)wp);
                 s_showHits = false;
                 InvalidateRect(hwnd, NULL, FALSE);
             }
@@ -7399,8 +7384,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             s_setPressed = HitSettings(x, y);
         } else if (s_search) {
             s_kbPressed = HitSearch(x, y);
+            s_vkb.bn = 0;
+            if (s_kbPressed >= 0 && s_kbPressed < K_SHIFT)   // a letter: its long press (TIMER_KBHOLD)
+                SetTimer(hwnd, TIMER_KBHOLD, kLongMs, NULL);
             if (s_kbPressed == K_FIELD && !s_showHits)   // the cursor to the finger
-                VKeysCursorAt(&s_kb, x - kFieldX, kFieldR - kFieldX);
+                VKeysCursorAt(&s_vkb.k, x - kFieldX, kFieldR - kFieldX);
             if (s_kbPressed < 0 && s_showHits)   // beside the found places' panel: the search closed
                 SearchClose();
             if (s_showHits && s_kbPressed >= K_HIT && y >= 120) {   // on the rows: maybe a scroll
@@ -7450,8 +7438,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         }
+        if (s_search && s_vkb.bn) {   // the bubble's pick follows the finger
+            if (VKbdMove(&s_vkb, x, y))
+                InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         if (s_search && s_kbPressed == K_FIELD && !s_showHits) {   // the cursor follows the finger
-            VKeysCursorAt(&s_kb, x - kFieldX, kFieldR - kFieldX);
+            VKeysCursorAt(&s_vkb.k, x - kFieldX, kFieldR - kFieldX);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
@@ -7497,8 +7490,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (s_kbPressed >= 0) {
             int c = s_kbPressed;
             s_kbPressed = -1;
-            if (HitSearch(x, y) == c)
+            KillTimer(hwnd, TIMER_KBHOLD);
+            if (s_vkb.bn) {   // the bubble: the one picked, wherever the finger lifts
+                VKbdUp(&s_vkb, x, y);
+                InvalidateRect(hwnd, NULL, FALSE);
+            } else if (HitSearch(x, y) == c) {
                 OnSearchKey(c);
+            }
         } else if (s_planPressed >= 0) {
             int c = s_planPressed;
             s_planPressed = -1;
