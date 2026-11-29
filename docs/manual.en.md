@@ -182,8 +182,8 @@ deletes the ticked regions from the drive. While writing, the main button reads 
 What has been downloaded stays on the computer, and the next writing continues from it. The "RU / EN" button switches
 the program's language.
 
-**Cameras and dangers.** With "Камеры и опасности (openspeedcam.net)" (Cameras and dangers, on by default) ticked, each
-region gets the speed cameras and road dangers of the [openspeedcam.net](https://openspeedcam.net) database along with
+**Cameras and dangers.** With "Камеры и опасности (New Navitel)" (Cameras and dangers, on by default) ticked, each
+region gets the speed cameras and road dangers of the [New Navitel](https://newnavitel.blogspot.com) database along with
 its maps: `cams.lay` (the cameras for the OSMapsCE map), `speedcam.txt` (the same cameras for VestaHome) and
 `danger.lay` (speed bumps, pedestrian crossings, bad road, dangerous turns and crossroads) in the region's folder. Each
 country has its own database file: Russia, Belarus, Ukraine, Kazakhstan. Only the files of the countries whose regions
@@ -285,7 +285,7 @@ nearest ahead.
   changed, so check the signs.
 
 Car parks, traffic lights and speed bumps come from a downloaded region. It must be a region built with these layers.
-Cameras, road dangers and more speed bumps come from the [openspeedcam.net](https://openspeedcam.net) database: the
+Cameras, road dangers and more speed bumps come from the [New Navitel](https://newnavitel.blogspot.com) database: the
 computer program OSMCE-PC-Downloader writes them into the region's folder (the files `cams.lay` and `danger.lay`,
 [section 3](#downloading-regions-on-a-computer)). No such file: no cameras or dangers, the rest works as before. Speed bumps of
 both sources close together (up to 40 m) show as one sign; so do dangers of one kind.
@@ -734,7 +734,7 @@ together with it.
   the "НАЙТИ" (Find) key. The app asks for a point's address on a long press and when you pick a point on the map.
 - **Routes:** downloaded regions, otherwise OSRM on the [FOSSGIS](https://routing.openstreetmap.de) servers, without
   traffic.
-- **Cameras and dangers:** the [openspeedcam.net](https://openspeedcam.net) database (its export for Navitel, a file
+- **Cameras and dangers:** the [New Navitel](https://newnavitel.blogspot.com) database (its open speedcam files, a file
   each for Russia, Belarus, Ukraine and Kazakhstan), written by the `OSMCE-PC-Downloader` program together with the
   regions.
 

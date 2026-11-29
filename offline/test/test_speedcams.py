@@ -1,4 +1,4 @@
-"""Speed cameras and road dangers from openspeedcam.net's Navitel export (the user 2026-11-22): the PC loader
+"""Speed cameras and road dangers from New Navitel's Navitel export (the user 2026-11-22): the PC loader
 (maps_app.py) cuts them per region into its OSMapsData\\<name>\\ - speedcam.txt (the cameras) and danger.lay (the
 bumps and dangers, OSMapsCE's layers file).
 
@@ -75,7 +75,7 @@ class Speedcams(unittest.TestCase):
         self.assertEqual(speedcams.write_speedcam(path, []), 0)   # (and none there)
 
     def test_speedcam_fillers(self):
-        """openspeedcam.net's fillers are no limits (HU 2026-11-24: red-light cameras "5 km/h", beeping all the
+        """New Navitel's fillers are no limits (HU 2026-11-24: red-light cameras "5 km/h", beeping all the
         way): its red-light cameras' 5, any speed under 10 or of 160 and above - written as 0, unknown; a red-light
         camera with a real limit keeps it."""
         path = os.path.join(self.tmp, 'speedcam.txt')
@@ -187,7 +187,7 @@ class Loader(unittest.TestCase):
 
     def test_written(self):
         said = self.add(['moscow', 'spb', 'gone'], lambda cache, fetch, country: CSV)
-        self.assertEqual(said, ', камер и опасностей: 5 (данные камер: openspeedcam.net)')
+        self.assertEqual(said, ', камер и опасностей: 5 (данные камер: New Navitel)')
         self.assertTrue(os.path.exists(self.file('moscow', 'speedcam.txt')))
         self.assertTrue(os.path.exists(self.file('moscow', 'danger.lay')))
         self.assertTrue(os.path.exists(self.file('spb', 'speedcam.txt')))
@@ -212,7 +212,7 @@ class Loader(unittest.TestCase):
             asked.append(country)
             return minsk if country == 'BY' else CSV + b'8,27.57,53.91,1,60,0,0\r\n'
         said = self.add(['belarus', 'overview'], download)
-        self.assertEqual(said, ', камер и опасностей: 1 (данные камер: openspeedcam.net)')
+        self.assertEqual(said, ', камер и опасностей: 1 (данные камер: New Navitel)')
         self.assertEqual(asked, ['BY'])
         self.add(['moscow', 'belarus'], download)
         self.assertEqual(asked[1:], ['BY', 'RU'])

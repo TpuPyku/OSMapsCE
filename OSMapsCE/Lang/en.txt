@@ -262,7 +262,7 @@ GPS: поиск · %d	GPS: searching · %d
 Другие опасности	Other dangers
 Камеры	Cameras
 Слои	Layers
-значки и предупреждение, openspeedcam.net	signs and a warning, openspeedcam.net
+значки и предупреждение, New Navitel	signs and a warning, New Navitel
 Основные	Main
 Все	All
 %s · %d м	%s · %d m

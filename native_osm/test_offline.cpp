@@ -1159,7 +1159,7 @@ static void PutLay(const wchar_t* name, const LayerPoint* p, int n)
     free(buf);
 }
 
-// The region's danger.lay (the PC loader, openspeedcam.net; the user 2026-11-22) with its layers.lay: tiny's west cell
+// The region's danger.lay (the PC loader, New Navitel; the user 2026-11-22) with its layers.lay: tiny's west cell
 // has a light, a bump (53.000, 50.005) and a car park
 static void DangerRegionChecks()
 {

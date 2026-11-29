@@ -99,7 +99,7 @@ def app_version(build=BUILD):
 
 STAGE = APP   # the PC's temp folder the maps go to first (copy_to: onto the card after)
 STAGE_DAYS = 7            # left longer (a job given up): removed, not gone on with
-CAMS_CACHE = os.path.join(tempfile.gettempdir(), STAGE + '-cams')   # openspeedcam.net's file, once a run (speedcams)
+CAMS_CACHE = os.path.join(tempfile.gettempdir(), STAGE + '-cams')   # New Navitel's file, once a run (speedcams)
 
 
 http_get = pmextract.http_get
@@ -652,7 +652,7 @@ class App:
         bottom.pack(fill='x', padx=12, pady=(0, 12))
         self.go = ttk.Button(bottom, text=GO, style='Go.TButton', command=self.write_chosen)
         self.go.pack(side='left')
-        ttk.Checkbutton(bottom, text=T('Камеры и опасности (openspeedcam.net)'),
+        ttk.Checkbutton(bottom, text=T('Камеры и опасности (New Navitel)'),
                         variable=self.cams_on).pack(side='left', padx=12)
         ttk.Button(bottom, text=T('Удалить с флешки'), command=self.remove_chosen).pack(side='right')
         ttk.Button(bottom, text=T('Обновить камеры'), command=self.update_cams).pack(side='right', padx=6)
@@ -911,7 +911,7 @@ class App:
         self.news.put(('status', T('Камеры обновлены') + self.add_cams(drive, list(installed(drive))) + '.'))
 
     def add_cams(self, drive, names):
-        """openspeedcam.net's cameras and dangers into the drive's regions (speedcams; the file once a run): what to
+        """New Navitel's cameras and dangers into the drive's regions (speedcams; the file once a run): what to
         tell. Not downloaded: told, the maps written all the same."""
         tell = lambda part, text: self.tell(T('Камеры'), part, text)   # noqa: E731
         known = [n for n in names if n in {r['name'] for r in self.cat['regions']}]   # (not the overview)
@@ -921,7 +921,7 @@ class App:
         except (OSError, ValueError) as e:
             return T(', камеры не скачаны (%s)') % e
         got = write_cams(self.cat, drive, known, files)
-        return T(', камер и опасностей: %d (данные камер: openspeedcam.net)') % got
+        return T(', камер и опасностей: %d (данные камер: New Navitel)') % got
 
     def fetch_ready(self, jobs, source, drive, cams=False):
         """The whole zips into the PC's temp folder, unpacked there, then onto the card at once (copy_to); the bar for

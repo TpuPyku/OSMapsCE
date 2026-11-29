@@ -66,11 +66,11 @@ EN = {
     ', магистрали записаны': ', the trunk roads written',
     ', магистрали уже свежие': ', the trunk roads up to date already',
     ', магистралей в релизе нет': ', no trunk roads in the release',
-    'Камеры и опасности (openspeedcam.net)': 'Cameras and dangers (openspeedcam.net)',
+    'Камеры и опасности (New Navitel)': 'Cameras and dangers (New Navitel)',
     'Обновить камеры': 'Update cameras',
     'Областей на флешке нет': 'No regions on the drive',
     'Камеры обновлены': 'Cameras updated',
     'Камеры': 'Cameras',
     ', камеры не скачаны (%s)': ', cameras not downloaded (%s)',
-    ', камер и опасностей: %d (данные камер: openspeedcam.net)': ', cameras and dangers: %d (camera data: openspeedcam.net)',
+    ', камер и опасностей: %d (данные камер: New Navitel)': ', cameras and dangers: %d (camera data: New Navitel)',
 }

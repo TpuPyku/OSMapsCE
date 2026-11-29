@@ -1,5 +1,5 @@
 """speedcams.py - speed cameras and road dangers for a region (the user 2026-11-22: only through the PC loader), from
-openspeedcam.net's export for Navitel (cp1251 CSV: IDX,X,Y,TYPE,SPEED,DirType,Direction; X lon, Y lat, degrees).
+New Navitel's export for Navitel (cp1251 CSV: IDX,X,Y,TYPE,SPEED,DirType,Direction; X lon, Y lat, degrees).
 
 The region's folder gets speedcam.txt (the cameras, the same CSV - VestaHome's CamLine reads it) and danger.lay (the
 speed bumps and the dangers as OSMapsCE's layers file, make_layers.py's format). TYPE, Navitel's: 1, 4 a static
@@ -28,7 +28,7 @@ COUNTRY = dict(dict.fromkeys(UKRAINE, ('UA',)), belarus=('BY',), kazakhstan=('KZ
                **dict.fromkeys(('crimea', 'donetsk', 'luhansk'), ('RU', 'UA')))   # any other region: Russia's
 HEADER = 'IDX,X,Y,TYPE,SPEED,DirType,Direction'
 CAMS = (1, 3, 4, 5)
-LIMIT_MIN, LIMIT_MAX = 10, 160   # openspeedcam.net's fillers, no limits: its red-light cameras' 5, the "no limit" 160
+LIMIT_MIN, LIMIT_MAX = 10, 160   # New Navitel's fillers, no limits: its red-light cameras' 5, the "no limit" 160
 
 
 CAMS_101 = (25, 155)   # 101's cameras: a lane camera, a radar complex (written as static cameras, 1)
@@ -143,7 +143,7 @@ def download(cache_dir, fetch, country):
             return f.read()
     raw = fetch(url(country))
     if not raw.lstrip(b'\xef\xbb\xbf \r\n').startswith(b'IDX,'):
-        raise ValueError('openspeedcam.net: not the cameras file')
+        raise ValueError('New Navitel: not the cameras file')
     os.makedirs(cache_dir, exist_ok=True)
     with open(path + '.part', 'wb') as f:
         f.write(raw)

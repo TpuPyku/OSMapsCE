@@ -1,10 +1,10 @@
 // layers.h - the map's layers from a region's layers.lay (offline/make_layers.py; the user 2026-11-06): traffic lights,
-// speed bumps, car parks; and its danger.lay (the PC loader, from openspeedcam.net; the user 2026-11-22): speed bumps and
+// speed bumps, car parks; and its danger.lay (the PC loader, from New Navitel; the user 2026-11-22): speed bumps and
 // dangers, in the same format. Boxes: lat min, lon min, lat max, lon max, 1e-6 degrees.
 #ifndef LAYERS_H
 #define LAYERS_H
 
-// LAY_CAMERA: a speed camera of the region's cams.lay (the PC loader, openspeedcam.net; the user 2026-11-28): its
+// LAY_CAMERA: a speed camera of the region's cams.lay (the PC loader, New Navitel; the user 2026-11-28): its
 // Navitel type in fee (1, 4 static, 3 red light, 5 mobile), its limit in places (0 - not known)
 enum { LAY_SIGNAL = 1, LAY_BUMP = 2, LAY_PARKING = 3, LAY_DANGER = 4, LAY_CAMERA = 5, LAY_KINDS };
 enum { FEE_UNKNOWN, FEE_FREE, FEE_PAID };

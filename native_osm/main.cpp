@@ -4369,7 +4369,7 @@ static void MapsLook(HDC dc)
     MainRow(dc, 4, L"Неровности", L"значки и предупреждение в пути", true);
     StepperAt(dc, kMapsCtl[M_BUMP_PREV], kMapsCtl[M_BUMP_NEXT], s_mapsPressed - M_BUMP_PREV, g_cfg.layerBumps ? L"Вкл" : L"Выкл");
     static const wchar_t* kDangerSet[DANGERS_COUNT] = { L"Выкл", L"Основные", L"Все" };
-    MainRow(dc, 5, L"Опасности", L"значки и предупреждение, openspeedcam.net", true);
+    MainRow(dc, 5, L"Опасности", L"значки и предупреждение, New Navitel", true);
     StepperAt(dc, kMapsCtl[M_DANGER_PREV], kMapsCtl[M_DANGER_NEXT], s_mapsPressed - M_DANGER_PREV,
               kDangerSet[g_cfg.layerDangers]);
     MainRow(dc, 6, L"Карты областей", L"маршрут и поиск без интернета", false);
