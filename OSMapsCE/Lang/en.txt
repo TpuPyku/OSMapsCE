@@ -149,8 +149,6 @@ GPS не найден на COM1…COM9	No GPS found on COM1…COM9
 Ничего не найдено	Nothing found
 долгое нажатие на карте → «В избранное»	long press on the map → “Add to favorites”
 Избранного нет: долгое нажатие на карте → В ИЗБРАННОЕ	No favorites: long press on the map → Add to favorites
-ПРОБЕЛ	SPACE
-СТЕРЕТЬ	DELETE
 НАЙТИ	FIND
 СОХРАНИТЬ	SAVE
 Точка на карте (%.5f, %.5f)	Point on the map (%.5f, %.5f)
@@ -200,7 +198,7 @@ GPS: поиск · %d	GPS: searching · %d
 Пробки · %s · нет данных	Traffic · %s · no data
 Пробки · %s · %d мин	Traffic · %s · %d min
 ДОМОЙ	HOME
-ПРОБКИ	TRAFFIC
+СЛОИ	LAYERS
 ДЕНЬ	DAY
 НОЧЬ	NIGHT
 НАСТРОЙКИ	SETTINGS
@@ -261,6 +259,9 @@ GPS: поиск · %d	GPS: searching · %d
 значки и предупреждение в пути	signs and a warning on the way
 Неровность · %d м	Speed bump · %d m
 Опасности	Dangers
+Другие опасности	Other dangers
+Камеры	Cameras
+Слои	Layers
 значки и предупреждение, openspeedcam.net	signs and a warning, openspeedcam.net
 Основные	Main
 Все	All
@@ -274,7 +275,6 @@ GPS: поиск · %d	GPS: searching · %d
 Парковки · data.mos.ru	Car parks · data.mos.ru
 Парковки · приблизьте карту	Car parks · zoom in
 Парковки · нет в этом месте	Car parks · none here
-ПАРКОВКИ	PARKING
 Тихо	Quiet
 Средне	Medium
 Громко	Loud
