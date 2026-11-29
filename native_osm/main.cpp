@@ -15,7 +15,7 @@
 #include "vtouch.h"    // VestaCore: the finger on the resistive panel, filtered
 #include "vtheme.h"    // VestaCore: the accents' table (kVAccents)
 #include "vkbd.h"      // VestaCore: the keyboard's keys (one for every program; its long press: the others)
-static const wchar_t* const kRelease = L"2.2";   // raise by hand: minor - significant changes, major - big releases
+static const wchar_t* const kRelease = L"2.3";   // raise by hand: minor - significant changes, major - big releases
 
 // ---------------------------------------------------------------- UI layout
 // 800x480 in the VestaHome style (mockup VestaHome/skin/maps-skin-v2.pdf): the map over the whole screen, a
