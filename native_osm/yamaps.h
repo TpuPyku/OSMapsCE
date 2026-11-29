@@ -79,7 +79,11 @@ extern volatile int g_today;      // yyyymmdd from GPS (or a sane clock), 0 = un
 
 // util.cpp
 void PathInDir(wchar_t* out, const wchar_t* name);
+
+// readfile.cpp
 bool ReadWholeFile(const wchar_t* path, unsigned char** data, int* len);
+
+// util.cpp
 void LogInit();
 void LogEnable(bool on);   // the log opened / closed (Settings: "ЖУРНАЛ")
 bool LogFile(wchar_t* out);   // the open log's path (MAX_PATH); false: no log open
@@ -104,6 +108,7 @@ struct Image { HBITMAP bmp; int w, h; };
 unsigned short* ImageCreate(int w, int h, Image* out);   // 16bpp RGB565, bottom-up
 bool ImageFromMemory(const unsigned char* data, int len, Image* out);
 bool ImageFromFile(const wchar_t* path, Image* out);
+bool TileFromFile(const wchar_t* path, Image* out);   // a cache tile: deleted if broken
 void ImageFree(Image* im);
 // n RGB565 pixels to 0x00RRGGBB (each channel widened with its top bits: 31 -> 255, 0 -> 0) - the frame for a
 // 32-bit screen (sheet 29 p. 25-26: GDI's own conversion of the frame took 42 ms on the unit)

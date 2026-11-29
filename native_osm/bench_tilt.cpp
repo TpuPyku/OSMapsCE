@@ -7,6 +7,7 @@
 
 void Log(const char*, ...) {}   // (image.cpp's: not this program's)
 bool ReadWholeFile(const wchar_t*, unsigned char**, int*) { return false; }
+void CacheCountSaved(int, int) {}   // (image.cpp's broken tiles)
 
 static const int W = 800, H = 480, kNear = 5 * TILE, kFar = 6 * TILE;
 static unsigned short* s_near;

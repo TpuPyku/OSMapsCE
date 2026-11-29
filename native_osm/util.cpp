@@ -15,26 +15,6 @@ void PathInDir(wchar_t* out, const wchar_t* name)
     wcscat(out, name);
 }
 
-bool ReadWholeFile(const wchar_t* path, unsigned char** data, int* len)
-{
-    HANDLE h = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return false;
-    DWORD size = GetFileSize(h, NULL);
-    unsigned char* buf = (unsigned char*)malloc(size + 1);
-    DWORD got = 0;
-    bool ok = buf && ReadFile(h, buf, size, &got, NULL) && got == size;
-    CloseHandle(h);
-    if (!ok) {
-        free(buf);
-        return false;
-    }
-    buf[size] = 0;
-    *data = buf;
-    *len = (int)size;
-    return true;
-}
-
 // ---------------------------------------------------------------- log
 
 static HANDLE           s_log = INVALID_HANDLE_VALUE;

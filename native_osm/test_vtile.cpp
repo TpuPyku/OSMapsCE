@@ -64,6 +64,7 @@ bool ReadWholeFile(const wchar_t* path, unsigned char** data, int* len)
 {
     return s_file[0] && !wcscmp(path, s_file) && Give(s_fileData, s_fileLen, data, len);
 }
+void CacheCountSaved(int, int) {}   // (image.cpp's broken tiles)
 
 static int s_failed, s_checks;
 

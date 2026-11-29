@@ -22,6 +22,7 @@ void Log(const char*, ...)
 }
 
 bool ReadWholeFile(const wchar_t*, unsigned char**, int*) { return false; }   // (image.cpp's: its zlib is used here)
+void CacheCountSaved(int, int) {}   // (image.cpp's broken tiles)
 
 int LaneValid(const WORD* lanes, int n, const char* mod);   // offline.cpp's (the lanes' JSON only uses it)
 

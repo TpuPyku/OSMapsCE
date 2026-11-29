@@ -9,6 +9,7 @@
 #define STBI_NO_SIMD
 #define STBI_NO_THREAD_LOCALS
 #define STBI_ASSERT(x) ((void)0)
+#define STBI_MAX_DIMENSIONS 1024   // the biggest picture is the background, 800x480: a damaged header asks for no more
 #include "stb_image.h"
 
 // 16bpp RGB565 bottom-up DIB section: the unit's screen format, so blits need no
@@ -41,15 +42,40 @@ unsigned short* ImageCreate(int w, int h, Image* out)
     return (unsigned short*)bits;
 }
 
+// A PNG's chunks all within the data: stb_image takes IDAT's length on trust and asks for its memory first (the
+// tester 2026-11-29: a broken raster cache hung the program - a damaged tile asked for up to 822 MB). Not a PNG: true.
+static bool PngFits(const unsigned char* d, int len)
+{
+    static const unsigned char sig[8] = { 137, 'P', 'N', 'G', 13, 10, 26, 10 };
+    if (len < 8 || memcmp(d, sig, 8))
+        return true;
+    for (int pos = 8; pos + 12 <= len;) {
+        unsigned n = (unsigned)d[pos] << 24 | d[pos + 1] << 16 | d[pos + 2] << 8 | d[pos + 3];
+        if (n > (unsigned)(len - pos - 12))
+            return false;
+        if (!memcmp(d + pos + 4, "IEND", 4))
+            return true;
+        pos += 12 + n;
+    }
+    return false;   // cut short before its end
+}
+
+static unsigned char* Decode(const unsigned char* data, int len, int* w, int* h, int chans)
+{
+    int comp;
+    unsigned char* px = PngFits(data, len) ? stbi_load_from_memory(data, len, w, h, &comp, chans) : NULL;
+    if (!px)
+        Log("image: decode failed (%d bytes): %s", len, PngFits(data, len) ? stbi_failure_reason() : "a chunk past the end");
+    return px;
+}
+
 // Decodes PNG/JPEG into a 16bpp DIB section (ImageCreate).
 bool ImageFromMemory(const unsigned char* data, int len, Image* out)
 {
-    int w, h, comp;
-    unsigned char* rgb = stbi_load_from_memory(data, len, &w, &h, &comp, 3);
-    if (!rgb) {
-        Log("image: decode failed: %s", stbi_failure_reason());
+    int w, h;
+    unsigned char* rgb = Decode(data, len, &w, &h, 3);
+    if (!rgb)
         return false;
-    }
 
     unsigned short* bits = ImageCreate(w, h, out);
     if (!bits) {
@@ -68,15 +94,57 @@ bool ImageFromMemory(const unsigned char* data, int len, Image* out)
     return true;
 }
 
+// tile: a cache's tile - one that is there but does not decode (a write cut short, a card's damage) is deleted, to be
+// downloaded again (it stayed: tried again each minute, and an ETag's 304 kept it broken for good)
+static bool FromFile(const wchar_t* path, Image* out, bool tile)
+{
+    unsigned char* data = NULL;
+    int len = 0;
+    bool ok = ReadWholeFile(path, &data, &len) && ImageFromMemory(data, len, out);
+    free(data);
+    if (!ok && tile && GetFileAttributes(path) != 0xFFFFFFFF && DeleteFile(path)) {
+        CacheCountSaved(0, len);
+        Log("cache: a broken tile deleted (%d bytes): %S", len, path);
+    }
+    return ok;
+}
+
 bool ImageFromFile(const wchar_t* path, Image* out)
 {
-    unsigned char* data;
-    int len;
-    if (!ReadWholeFile(path, &data, &len))
-        return false;
-    bool ok = ImageFromMemory(data, len, out);
-    free(data);
-    return ok;
+    return FromFile(path, out, false);
+}
+
+bool TileFromFile(const wchar_t* path, Image* out)
+{
+    return FromFile(path, out, true);
+}
+
+// One overlay row's runs from pos (written there when base is set, else only measured); returns the end
+static int OverlayRow(const unsigned char* row, int w, unsigned char* base, int pos)
+{
+    int countAt = pos, runs = 0;
+    pos += 4;   // u16 run count + padding: runs stay 4-byte aligned
+    for (int x = 0; x < w; ) {
+        int start = x;
+        while (x < w && !row[x * 4 + 3])
+            x++;
+        if (x == w)
+            break;
+        int from = x;
+        while (x < w && row[x * 4 + 3])
+            x++;
+        if (base) {
+            unsigned short* r = (unsigned short*)(base + pos);
+            r[0] = (unsigned short)(from - start);
+            r[1] = (unsigned short)(x - from);
+            memcpy(base + pos + 4, row + from * 4, (x - from) * 4);
+        }
+        pos += 4 + (x - from) * 4;
+        runs++;
+    }
+    if (base)
+        *(unsigned short*)(base + countAt) = (unsigned short)runs;
+    return pos;
 }
 
 // Traffic overlays keep their alpha: they are blended over the base map by hand
@@ -84,12 +152,10 @@ bool ImageFromFile(const wchar_t* path, Image* out)
 // (see Overlay): a Yandex image takes ~1/3 of its 1 MB RGBA size.
 Overlay* OverlayFromMemory(const unsigned char* data, int len)
 {
-    int w, h, comp;
-    unsigned char* rgba = stbi_load_from_memory(data, len, &w, &h, &comp, 4);
-    if (!rgba) {
-        Log("image: overlay decode failed: %s", stbi_failure_reason());
+    int w, h;
+    unsigned char* rgba = Decode(data, len, &w, &h, 4);
+    if (!rgba)
         return NULL;
-    }
     // pass 0 measures, pass 1 writes
     int head = (sizeof(Overlay) + (h - 1) * sizeof(unsigned int) + 3) & ~3;
     Overlay* ov = NULL;
@@ -97,31 +163,9 @@ Overlay* OverlayFromMemory(const unsigned char* data, int len)
         unsigned char* base = (unsigned char*)ov;
         int pos = head;
         for (int y = 0; y < h; y++) {
-            const unsigned char* row = rgba + y * w * 4;
-            int countAt = pos, runs = 0;
-            pos += 4;   // u16 run count + padding: runs stay 4-byte aligned
-            for (int x = 0; x < w; ) {
-                int start = x;
-                while (x < w && !row[x * 4 + 3])
-                    x++;
-                if (x == w)
-                    break;
-                int from = x;
-                while (x < w && row[x * 4 + 3])
-                    x++;
-                if (base) {
-                    unsigned short* r = (unsigned short*)(base + pos);
-                    r[0] = (unsigned short)(from - start);
-                    r[1] = (unsigned short)(x - from);
-                    memcpy(base + pos + 4, row + from * 4, (x - from) * 4);
-                }
-                pos += 4 + (x - from) * 4;
-                runs++;
-            }
-            if (base) {
-                ov->rowOfs[y] = countAt;
-                *(unsigned short*)(base + countAt) = (unsigned short)runs;
-            }
+            if (base)
+                ov->rowOfs[y] = pos;
+            pos = OverlayRow(rgba + y * w * 4, w, base, pos);
         }
         if (!ov) {
             ov = (Overlay*)malloc(pos);

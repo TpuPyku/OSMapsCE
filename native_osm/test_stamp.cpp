@@ -6,6 +6,7 @@
 
 void Log(const char*, ...) {}
 bool ReadWholeFile(const wchar_t*, unsigned char**, int*) { return false; }
+void CacheCountSaved(int, int) {}   // (image.cpp's broken tiles)
 
 static int s_checks, s_failed;
 
