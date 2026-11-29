@@ -7,7 +7,7 @@ OSMapsCE is a navigation app on [OpenStreetMap](https://www.openstreetmap.org) m
 addresses, lays a route and guides you along it by voice. Search, routes and the vector map also work without internet
 access once you download region maps. The app is free.
 
-The version is shown in "Настройки → О программе" (Settings → About). The number looks like `2.1.YYMMDD`: the end is
+The version is shown in "Настройки → О программе" (Settings → About). The number looks like `2.3.YYMMDD`: the end is
 the build date.
 
 | Day | Night, 3D view | Route: traffic on the route |
@@ -53,8 +53,9 @@ With the English interface ([section 11](#11-languages)) the screen shows the En
 - **Voice prompts** in Russian or English, without internet access. On the Lada Vesta they play over the radio.
   → [section 12](#12-voice-prompts)
 - **Favorites:** up to 12 places, each with its own sign. → [section 9](#9-favorites)
-- **Layers of a downloaded region:** traffic lights, speed bumps and road dangers with a warning on the way, car parks,
-  Moscow's paid street parking with prices. The road's speed limit sign.
+- **Layers of a downloaded region:** speed cameras with their limits, traffic lights, speed bumps and road dangers with
+  a warning on the way, car parks, Moscow's paid street parking with prices. They are switched in one "СЛОИ" (Layers)
+  window. The road's speed limit sign.
 - **Interface languages:** Russian and English. A new language is one text file. → [section 11](#11-languages)
 - **With VestaHome:** the "Карта OSM" (OSM map) widget on the home screen, the theme color, a shared day / night
   mode, the maneuver in VestaHome's top bar, zoom with the steering wheel buttons.
@@ -103,7 +104,7 @@ other programs.
 - the region's vector map (the "Вектор" (Vector) map type, [section 10](#map));
 - address and place search;
 - routes, including avoiding toll roads;
-- layers: traffic lights, speed bumps, road dangers, car parks, Moscow's paid street parking;
+- layers: speed cameras, traffic lights, speed bumps, road dangers, car parks, Moscow's paid street parking;
 - the speed limit sign of the road you are on;
 - the car marker kept on the road.
 
@@ -183,10 +184,16 @@ the program's language.
 
 **Cameras and dangers.** With "Камеры и опасности (openspeedcam.net)" (Cameras and dangers, on by default) ticked, each
 region gets the speed cameras and road dangers of the [openspeedcam.net](https://openspeedcam.net) database along with
-its maps: `speedcam.txt` (the cameras) and `danger.lay` (speed bumps, pedestrian crossings, bad road, dangerous turns
-and crossroads) in the region's folder. The database is downloaded once per run of the program. "Обновить камеры"
-(Update cameras) refreshes them for all regions on the drive without downloading the maps again. If the database
-cannot be downloaded, the maps are still written and the status line says "cameras not downloaded".
+its maps: `cams.lay` (the cameras for the OSMapsCE map), `speedcam.txt` (the same cameras for VestaHome) and
+`danger.lay` (speed bumps, pedestrian crossings, bad road, dangerous turns and crossroads) in the region's folder. Each
+country has its own database file: Russia, Belarus, Ukraine, Kazakhstan. Only the files of the countries whose regions
+you choose are downloaded, and a region takes cameras from its own country's file only. Crimea, Donetsk and Luhansk get
+cameras from both Russia's and Ukraine's files. The files are downloaded once per run of the program. "Обновить камеры"
+(Update cameras) refreshes the cameras and dangers for all regions on the drive without downloading the maps again.
+Regions written by a loader older than 1.3 have no `cams.lay`: press "Обновить камеры" to get the cameras on the map.
+If the database cannot be downloaded, the maps are still written and the status line says "cameras not downloaded".
+
+The loader runs on Windows 7 and later. Windows 7 needs Service Pack 1 and the KB2533623 update.
 
 ---
 
@@ -226,8 +233,7 @@ the traffic if it is older than a minute. The buttons from left to right:
 
 - "ДОМОЙ" (Home): back to VestaHome or VestaLaunch. The map keeps running behind. Without them the map goes to the
   background;
-- "ПРОБКИ" (Traffic): round and round: traffic → car parks → nothing. While car parks are on, the button reads
-  "ПАРКОВКИ" (Parking);
+- "СЛОИ" (Layers): the window of the map's layers (below);
 - "ЯНДЕКС" / "2ГИС": the traffic source. The button is shown only while traffic is on;
 - "ПОИСК" (Search): [section 5](#5-search);
 - "СБРОС" (Reset): clear the route. The button is shown only while there is a route;
@@ -236,6 +242,13 @@ the traffic if it is older than a minute. The buttons from left to right:
 
 Without a route, the "Куда едем?" (Where to?) card appears over the raised bar
 ([section 6](#6-куда-едем-where-to)).
+
+**The "Слои" (Layers) window.** The "СЛОИ" button opens a window of switches: "Пробки" (Traffic), "Камеры" (Cameras),
+"Неровности" (Speed bumps), "Светофоры" (Traffic lights), "Другие опасности" (Other dangers), "Парковки" (Car parks).
+A tap on a row turns the layer on or off, a tap beside the window closes it. Traffic and car parks are never on
+together: turning car parks on turns traffic off, and the other way round. "Другие опасности" turns on the main
+dangers; pedestrian crossings and the other ones can be added in "Настройки → Карта → Опасности" (Settings → Map →
+Dangers, [section 10](#map)).
 
 **Gestures.**
 
@@ -258,8 +271,13 @@ nearest ahead.
 
 - Favorite places: signs from zoom 8, their names from zoom 14.
 - Car parks: from zoom 14; red is paid, green is free, grey means the fee is not known.
-- Traffic lights, speed bumps and road dangers: from zoom 15, when they are on in the map settings. A danger is a
-  yellow triangle with a red edge and a "!", a speed bump the same triangle with a bump in it.
+- Traffic lights, speed bumps and road dangers: from zoom 15, when they are on in the "Слои" window or in the map
+  settings. A speed bump or a danger is a yellow triangle with a red edge and its own sign in it, as on a road sign: a
+  speed bump a bump, a pedestrian crossing a walker, a bad road two bumps, a dangerous turn an arrow, a dangerous
+  crossroads a cross, anything else a "!".
+- Speed cameras: from zoom 15, when "Камеры" (Cameras) is on in the "Слои" window (on after installation). A blue plate
+  with a camera is a fixed camera, one with a red dot a red-light camera, an orange one a mobile camera (an ambush). The
+  speed limit is next to it in a red ring when it is known. There is no warning of cameras on the way.
 - Moscow's paid street parking: lines along the streets from zoom 15. The color follows the price for the current day
   and hour by the device's clock: red is paid, green is free right now. From zoom 16 the lines show the price for a car
   in rubles per hour. The app does not recognize public holidays and shows the usual price. Data:
@@ -267,13 +285,14 @@ nearest ahead.
   changed, so check the signs.
 
 Car parks, traffic lights and speed bumps come from a downloaded region. It must be a region built with these layers.
-Road dangers and more speed bumps come from the [openspeedcam.net](https://openspeedcam.net) database: the computer
-program OSMCE-PC-Downloader writes them into the region's folder (the file `danger.lay`,
-[section 3](#downloading-regions-on-a-computer)). No such file: no dangers, the rest works as before. Speed bumps of
+Cameras, road dangers and more speed bumps come from the [openspeedcam.net](https://openspeedcam.net) database: the
+computer program OSMCE-PC-Downloader writes them into the region's folder (the files `cams.lay` and `danger.lay`,
+[section 3](#downloading-regions-on-a-computer)). No such file: no cameras or dangers, the rest works as before. Speed bumps of
 both sources close together (up to 40 m) show as one sign; so do dangers of one kind.
 
 **Raster and vector map.** The raster map is OpenStreetMap tiles from the internet. Without a network you see what is
-already in the cache. When a tile is missing, a coarser one is stretched in its place. The app draws the vector map
+already in the cache. When a tile is missing, a coarser one is stretched in its place. A broken tile in the cache (a
+write cut by switching off, a memory card fault) is dropped, deleted and downloaded again. The app draws the vector map
 itself: from a downloaded region, small zoom levels from the overview map, the rest from OpenFreeMap over the internet.
 While there is no map yet, the middle of the screen reads "Загрузка карты..." (Loading the map...). "Нет карты этой
 области" (No map for this area) means there is no vector map here, neither on the device nor on the network.
@@ -288,9 +307,10 @@ While there is no map yet, the middle of the screen reads "Загрузка ка
 
 - The query field is at the top. Put the cursor with your finger; you can drag it along the field. When the text does
   not fit, ‹ › show at the edges.
-- The bottom row of keys: "Aa" (capitals), "ENG" / "РУС" (the layout), "ПРОБЕЛ" (Space), "СТЕРЕТЬ" (Delete) and the
-  main key.
-- The main key: "НАЙТИ" (Find) when a query is typed; "ИЗБРАННОЕ" (Favorites) when the field is empty.
+- The keyboard is the one VestaHome has. The extra characters show small in the keys' corners. A long press on a key
+  opens them above it: slide to the one you want and let go.
+- The bottom row of keys: an arrow (capitals), "Рус" / "ENG" (the layout; the key shows the current one), space,
+  delete and "НАЙТИ" (Find). "НАЙТИ" is lit in the accent color when a query is typed.
 - The arrow in the top left corner closes the search.
 
 After "НАЙТИ" a list of up to five places opens on the left over the map. A row shows the name, the address and the
@@ -335,7 +355,8 @@ When there is no route, tap the map: the "Куда едем?" card appears above
 A long press on the map puts a pin. A card opens at the bottom: the point's address (or "Точка на карте" (Point on the
 map) and the coordinates) and the distance "… от вас" (… from you).
 
-- "Маршрут сюда" (Route here) opens the route editor: "Откуда" (From) is your location, "Куда" (To) is this point.
+- "Маршрут сюда" (Route here) lays the route from your location to this point at once, without the editor. To change
+  the start or add stops later, open the editor with a tap on the trip card.
 - "Заехать сюда" (Stop here), only during a route: the point becomes a stop, and the route is laid again. The app puts
   it where it lengthens the way least. After three stops the button is replaced by "уже три «Заехать»" (three stops
   already).
@@ -362,12 +383,14 @@ last place GPS reported (the row reads "Последнее местополож�
 the route starts at the map center ("Центр карты", Map center). You can also choose another start: an address, a
 favorite or a point. Then after "ПОЕХАЛИ" the map shows the start of the route.
 
-A route from the search, from "Куда едем?" and from a favorite is laid at once from your location, without the editor.
+A route from the search, from "Куда едем?", from a favorite and from "Маршрут сюда" is laid at once from your
+location, without the editor.
 
 ### Route alternatives
 
-For a new route without stops the server may offer several alternatives. Then a panel opens on the left: from (А) and
-to (Б) at the top, a card for each alternative below.
+A new route is first shown whole. A panel opens on the left: from (А) and to (Б) at the top, the route's card below.
+The server may offer several alternatives, up to three: then there are several cards. Right of the panel the map shows
+the whole route over all the free part of the screen.
 
 - A card shows the travel time and the length.
 - Under them is an estimate by the traffic on this way: "с пробками ~25 мин" (with traffic ~25 min) or
@@ -380,7 +403,7 @@ to (Б) at the top, a card for each alternative below.
 
 A tap on a card shows that alternative on the map, and its card gets a frame in the accent color. The other
 alternatives show as grey lines with numbers. "ПОЕХАЛИ" takes the alternative shown. It is also taken if you tap the
-map or drive faster than 15 km/h.
+map or drive faster than 15 km/h. Then, when GPS works, the map goes to the car at zoom 16.
 
 ### The route on the map
 
@@ -532,6 +555,9 @@ Under the row's name is the map type. The "КАРТЫ" (Maps) button opens the "
   installation.
 - **Карты областей** (Region maps): the "СКАЧАТЬ" (Download maps) button ([section 3](#downloading-regions-on-the-device)).
 
+Traffic lights, speed bumps and dangers can also be switched in the "Слои" (Layers) window on the map
+([section 4](#4-the-screen)), cameras only there.
+
 ### Route
 
 Under the row's name is what is on: "голос: вкл · развязка: выкл · платные: можно" (voice: on · junction: off · tolls:
@@ -610,6 +636,7 @@ Almost everything can be changed on the screen. Edit the file while the app is c
 | `no_toll` | 0 | 1: avoid toll roads |
 | `layer_signals`, `layer_bumps` | 0, 1 | traffic lights, speed bumps |
 | `layer_dangers` | 1 | road dangers: 0 off, 1 main, 2 all |
+| `layer_cams` | 1 | speed cameras |
 | `cache_mb` | 500 | cache limit, MB |
 | `cache_days` | 7 | days before a tile is checked against the server (0: never) |
 | `gps`, `gps_port@<device>`, `gps_baud@<device>` | 1, COM4:, 115200 | GPS on/off, port, speed (0: keep) |
@@ -680,8 +707,8 @@ together with it.
   - A tap on the widget opens the map on the full screen.
 - **The maneuver in the top bar.** During a route, VestaHome's other screens show the next maneuver in the top bar. A
   tap on it opens the map.
-- **The accent color** comes from VestaHome's theme. When VestaHome is not running, the color comes from its settings
-  file. When there is no such file, the color is orange.
+- **The accent color** comes from VestaHome's theme, out of the same table of Lada Vesta colors. When VestaHome is not
+  running, the color comes from its settings file. When there is no such file, the color is orange.
 - **Day and night** are shared: the "НОЧЬ" (Night) button in OSMapsCE switches VestaHome too, and the other way round.
 - **Steering wheel buttons.** While the map is on the screen, holding the "up" and "down" buttons (and also "phone" and
   "hang up") zooms the map in and out. Short presses stay with VestaHome: music and phone.
@@ -707,8 +734,9 @@ together with it.
   the "НАЙТИ" (Find) key. The app asks for a point's address on a long press and when you pick a point on the map.
 - **Routes:** downloaded regions, otherwise OSRM on the [FOSSGIS](https://routing.openstreetmap.de) servers, without
   traffic.
-- **Cameras and dangers:** the [openspeedcam.net](https://openspeedcam.net) database (its export for Navitel), written
-  by the `OSMCE-PC-Downloader` program together with the regions.
+- **Cameras and dangers:** the [openspeedcam.net](https://openspeedcam.net) database (its export for Navitel, a file
+  each for Russia, Belarus, Ukraine and Kazakhstan), written by the `OSMCE-PC-Downloader` program together with the
+  regions.
 
 **Limits.** Traffic is limited by the number of requests per day: Yandex 900, 2GIS 2000. The app keeps the last 100
 requests before the limit for refreshes caused by your actions: moving the map, zooming, tapping the map. Search,
