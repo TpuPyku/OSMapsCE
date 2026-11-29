@@ -60,6 +60,9 @@ if not "%1"=="build" (
 )
 set OPT=/O2
 if "%COVER%"=="1" set OPT=/Od /Zi
+rem mutator.py: only the file it changed (MUTATOR_FILE) compiled again, linked with the other .obj (a whole build
+rem per mutant was 90 % of the run, 2026-11-29); no .obj of it (a header, a file included) - the whole build
+if "%1"=="build" if not "%MUTATOR_FILE%"=="" for %%f in ("%MUTATOR_FILE%") do if /i "%%~xf"==".cpp" if exist obj\test\%%~nf.obj if exist obj\test\test_offline.exe goto :one
 "%VC%\bin\cl.exe" /nologo %OPT% /W3 /MT /TP test_offline.cpp fling.cpp zoomanim.cpp trafshade.cpp layers.cpp offline.cpp offsearch.cpp offdata.cpp vpack.cpp offmaps.cpp lang.cpp "%CORE%\vjson.cpp" image.cpp /Foobj\test\ /Fdobj\test\ ^
   /Feobj\test\test_offline.exe /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_CRT_SECURE_NO_WARNINGS ^
   /I"%CORE%" /I"%VC%\include" /I"%VC%\PlatformSDK\Include" /link /DEBUG /LIBPATH:"%VC%\lib" ^
@@ -70,3 +73,8 @@ obj\test\test_offline.exe
 exit /b %errorlevel%
 :bad
 exit /b 1
+
+:one
+"%VC%\bin\cl.exe" /nologo %OPT% /W3 /MT /TP /c "%MUTATOR_FILE%" /Foobj\test\ /Fdobj\test\ /DUNICODE /D_UNICODE /DWIN32 /DNDEBUG /D_CRT_SECURE_NO_WARNINGS /I"%CORE%" /I"%VC%\include" /I"%VC%\PlatformSDK\Include" >obj\test\build.log || (type obj\test\build.log & exit /b 1)
+"%VC%\bin\link.exe" /nologo /DEBUG /OUT:obj\test\test_offline.exe obj\test\*.obj /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" kernel32.lib user32.lib gdi32.lib >>obj\test\build.log || (type obj\test\build.log & exit /b 1)
+exit /b 0
