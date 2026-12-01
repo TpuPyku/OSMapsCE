@@ -1267,6 +1267,27 @@ class Tools(unittest.TestCase):
             self.assertRaises(make_region.urllib.error.URLError, make_region.fetch, 'http://h/c.pbf', out)
         self.assertEqual(get.call_count, make_region.kTries)
 
+    def test_fetch_pauses_grow(self):
+        """30.11: four runners could not reach Geofabrik for the 4 minutes of the old tries (60 s each) - the pauses
+        now grow, 1, 2, 4 min, then 5 min each: the tries last about 27 minutes."""
+        down = make_region.urllib.error.URLError('Network is unreachable')
+        out = os.path.join(self.tmp, 'got.pbf')
+        with mock.patch.object(make_region.urllib.request, 'urlopen', side_effect=down), \
+                mock.patch.object(make_region.time, 'sleep') as sleep:
+            self.assertRaises(make_region.urllib.error.URLError, make_region.fetch, 'http://h/c.pbf', out)
+        waits = [c.args[0] for c in sleep.call_args_list]
+        self.assertEqual(waits, [60, 120, 240, 300, 300, 300, 300])
+        self.assertEqual(make_region.kTries, 8)
+
+    def test_ipv4_first(self):
+        """A runner with no IPv6 route ("Network is unreachable" at once): the source's IPv4 addresses tried first,
+        the IPv6 ones kept after them."""
+        v6 = (make_region.socket.AF_INET6, 1, 6, '', ('2a01::1', 443, 0, 0))
+        v4 = (make_region.socket.AF_INET, 1, 6, '', ('1.2.3.4', 443))
+        with mock.patch.object(make_region, '_getaddrinfo', return_value=[v6, v4]):
+            self.assertEqual(make_region.getaddrinfo_v4_first('h', 443), [v4, v6])
+        self.assertIs(make_region.socket.getaddrinfo, make_region.getaddrinfo_v4_first)
+
     def test_fetch_geofabrik_dated(self):
         """Geofabrik's "latest" led to a dated file not there yet (2026-11-23, its new folders: 404 for hours): the
         region's dated extracts of the last days are tried, newest first; other sources' 404 stays an error."""

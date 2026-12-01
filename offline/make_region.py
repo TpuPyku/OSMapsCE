@@ -14,6 +14,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -120,7 +121,27 @@ def regions(get=get):
     return out
 
 
-kTries, kPause = 5, 60   # a source not reached: tried again a minute later (2026-11-16: Geofabrik refused some runners)
+# A source not reached: tried again after a pause growing 1, 2, 4 min, then 5 min each - about 27 minutes in all
+# (2026-11-16: Geofabrik refused some runners; 2026-11-30: four runners did not reach it for the old 4 minutes)
+kTries, kPause, kPauseMax = 8, 60, 300
+
+
+def pause(n):
+    """The wait before try n + 2 (n: the tries failed so far, less one)."""
+    return min(kPause << n, kPauseMax)
+
+
+_getaddrinfo = socket.getaddrinfo
+
+
+def getaddrinfo_v4_first(*args, **kwargs):
+    """socket.getaddrinfo with the IPv4 addresses first (2026-11-30: "Network is unreachable" - a runner with no IPv6
+    route given the source's IPv6 address first); the IPv6 ones kept after them."""
+    found = _getaddrinfo(*args, **kwargs)
+    return [a for a in found if a[0] == socket.AF_INET] + [a for a in found if a[0] != socket.AF_INET]
+
+
+socket.getaddrinfo = getaddrinfo_v4_first   # (this process's downloads: urllib's connections ask it)
 
 
 kDatedDays = 7   # Geofabrik's dated extracts tried when its "latest" is missing
@@ -156,16 +177,16 @@ def fetch(url, path):
 
 def fetch_tries(url, path):
     """fetch_once, tried again when the source was not reached or broke off (a missing file - an HTTP error - not)."""
-    for left in range(kTries - 1, -1, -1):
+    for n in range(kTries):
         try:
             return fetch_once(url, path)
         except urllib.error.HTTPError:
             raise
         except OSError as e:   # (URLError, a reset, a timeout)
-            if not left:
+            if n == kTries - 1:
                 raise
-            print('%s: %s - again in %d s' % (url, e, kPause), flush=True)
-            time.sleep(kPause)
+            print('%s: %s - again in %d s' % (url, e, pause(n)), flush=True)
+            time.sleep(pause(n))
 
 
 def fetch_once(url, path):
