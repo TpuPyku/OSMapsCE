@@ -381,16 +381,37 @@ static bool WaitMaps()   // the job's thread done (5 s at most)
     return MapsJob(t, 128, &got, &total) == MAPS_IDLE;
 }
 
-static void Remove(const wchar_t* dir)   // a folder of the test's last run (its files, then itself)
+// A file or a folder of the test's last run, whole: every file in it, read-only ones too (a mutant of Put's CreateFile,
+// 2026-11-29, made its files read-only - every run after it failed to write them: 27 checks "(no answer)")
+static void Remove(const wchar_t* path)
 {
-    static const wchar_t* kNames[6] = { L"route.grf", L"search.idx", L"region.txt", L"trunk.grf", L"tiles.vtp",
-                                        L"overview.vtp" };
+    SetFileAttributes(path, FILE_ATTRIBUTE_NORMAL);
+    if (DeleteFile(path))
+        return;
+    wchar_t sub[MAX_PATH];
+    _snwprintf(sub, MAX_PATH, L"%s\\*", path);
+    sub[MAX_PATH - 1] = 0;
+    WIN32_FIND_DATA fd;
+    HANDLE h = FindFirstFile(sub, &fd);
+    for (BOOL more = h != INVALID_HANDLE_VALUE; more; more = FindNextFile(h, &fd))
+        if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) {
+            _snwprintf(sub, MAX_PATH, L"%s\\%s", path, fd.cFileName);
+            sub[MAX_PATH - 1] = 0;
+            Remove(sub);
+        }
+    if (h != INVALID_HANDLE_VALUE)
+        FindClose(h);
+    RemoveDirectory(path);
+}
+
+static void RemoveLastRun()   // what the checks write (the zip's and the download's folders, the program's OSMapsData)
+{
+    static const wchar_t* kOut[4] = { L"OSMapsData", L"..\\unzip", L"..\\dldata", L"..\\dl.zip.part" };
     wchar_t path[MAX_PATH];
-    for (int i = 0; i < 6; i++) {
-        _snwprintf(path, MAX_PATH, L"%s\\%s", dir, kNames[i]);
-        DeleteFile(path);
+    for (int i = 0; i < 4; i++) {
+        PathInDir(path, kOut[i]);
+        Remove(path);
     }
-    RemoveDirectory(dir);
 }
 
 // The maps' own server (the user 2026-11-09: Yandex Disk's upload limit ran out): the catalog's "files" folder - the
@@ -1622,6 +1643,7 @@ int main()
     wchar_t* s = wcsrchr(g_dir, L'\\');
     if (s)   // as from the program's folder obj\test\app\: its ..\OSMapsData is obj\test\OSMapsData
         wcscpy(s + 1, L"app\\");
+    RemoveLastRun();   // each run (each mutant's) from nothing: no file of an earlier one decides a check
 
     OffVolumes(false);   // (this PC's own disks' maps - a card in its reader - left out)
     OffFileChecks();
