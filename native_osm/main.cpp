@@ -4071,7 +4071,7 @@ static void DrawSettings(HDC dc)
     if (LogFile(path))   // (a long one: its end, "…" before it - the row's width)
         _snwprintf(s, 160, wcslen(path) > 44 ? L"…%s" : L"%s", path + (wcslen(path) > 44 ? wcslen(path) - 43 : 0));
     else
-        wcscpy(s, g_cfg.log ? L"некуда писать: нет карты памяти" : L"OSMapsCE.log: выключен");
+        wcscpy(s, g_cfg.log ? L"некуда писать: нет карты памяти" : L"журнал выключен");
     MainRow(dc, 3, L"Журнал", s, true);
     Stepper(dc, S_LOG_PREV, S_LOG_NEXT, g_cfg.log ? L"Вкл" : L"Выкл");
     GpsLine(s, 160);

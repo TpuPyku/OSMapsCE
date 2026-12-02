@@ -5,9 +5,7 @@ Config  g_cfg;
 wchar_t g_dir[MAX_PATH];
 
 static const wchar_t* kConfigName = L"OSMapsCE.ini";
-static const wchar_t* kLogName    = L"OSMapsCE.log";
-static const wchar_t* kLogOldName = L"OSMapsCE.old.log";
-static const DWORD    kLogMaxSize = 256 * 1024;   // two files at most: ~512 KB on disk
+static const DWORD    kLogMaxSize = 256 * 1024;   // a boot's two files at most: ~512 KB on disk
 
 void PathInDir(wchar_t* out, const wchar_t* name)
 {
@@ -17,24 +15,11 @@ void PathInDir(wchar_t* out, const wchar_t* name)
 
 // ---------------------------------------------------------------- log
 
-static HANDLE           s_log = INVALID_HANDLE_VALUE;
+// A file per boot of the unit, as our other programs' (VestaCore vlogfile, the user 2026-12-02: one file appended to
+// across boots got lost in a failure): OSMapsCE_<boot>.log, OSMapsCE_<boot>_<date>.log once the clock is real, the
+// last 30 boots kept. Opened and closed for every line: the dated name is a rename, a file held open cannot have it.
 static CRITICAL_SECTION s_logCs;
-
-static wchar_t s_logDir[MAX_PATH];   // VestaCore LogDir: the SD card / USB disk only
-
-static void LogOpen()
-{
-    // on the Vesta's unit the log goes only to removable media (VestaLogs on the SD card / USB disk), never the
-    // built-in flash; without a card or a disk there is no log. Another device: its card, else beside the exe.
-    if (!LogDir(s_logDir, g_dir))
-        return;
-    wchar_t path[MAX_PATH];
-    _snwprintf(path, MAX_PATH, L"%s%s", s_logDir, kLogName);
-    // append: after a power loss the previous session is still there to look at
-    s_log = CreateFile(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
-    if (s_log != INVALID_HANDLE_VALUE)
-        SetFilePointer(s_log, 0, NULL, FILE_END);
-}
+static bool s_logOn;   // Settings: the log (g_cfg.log)
 
 void LogInit()   // after ConfigLoad: the log only when asked for (g_cfg.log)
 {
@@ -44,40 +29,42 @@ void LogInit()   // after ConfigLoad: the log only when asked for (g_cfg.log)
 
 void LogEnable(bool on)
 {
-    EnterCriticalSection(&s_logCs);
-    if (on && s_log == INVALID_HANDLE_VALUE)
-        LogOpen();
-    else if (!on && s_log != INVALID_HANDLE_VALUE) {
-        CloseHandle(s_log);
-        s_log = INVALID_HANDLE_VALUE;
-    }
-    LeaveCriticalSection(&s_logCs);
+    s_logOn = on;
 }
 
-bool LogFile(wchar_t* out)   // the open log's path (the settings show it: the user 2026-10-29 found no log)
+// The log's path (the settings show it: the user 2026-10-29 found no log). On the Vesta's unit the log goes only to
+// removable media (VestaCore LogDir: VestaLogs on the SD card / USB disk), never the built-in flash; without a card
+// or a disk there is no log. Another device: its card, else beside the exe. (Locked: LogDir and VLogPath keep their
+// state in statics, the settings' paint and the threads' lines ask at once.)
+bool LogFile(wchar_t* out)
 {
-    if (s_log == INVALID_HANDLE_VALUE)
+    if (!s_logOn)
         return false;
-    _snwprintf(out, MAX_PATH, L"%s%s", s_logDir, kLogName);
-    out[MAX_PATH - 1] = 0;
-    return true;
+    wchar_t dir[MAX_PATH];
+    EnterCriticalSection(&s_logCs);
+    bool ok = LogDir(dir, g_dir) && VLogPath(dir, L"OSMapsCE", out);
+    LeaveCriticalSection(&s_logCs);
+    return ok;
 }
 
-// Full log becomes OSMapsCE.old.log (replacing the previous one), a new log starts.
-static void RotateLog()
+// A full log becomes <its name>.old.log (replacing the previous one), a new one starts.
+static HANDLE LogOpen(const wchar_t* path)
 {
-    wchar_t path[MAX_PATH], old[MAX_PATH];
-    _snwprintf(path, MAX_PATH, L"%s%s", s_logDir, kLogName);
-    _snwprintf(old, MAX_PATH, L"%s%s", s_logDir, kLogOldName);
-    CloseHandle(s_log);
+    HANDLE h = CreateFile(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || GetFileSize(h, NULL) <= kLogMaxSize)
+        return h;
+    CloseHandle(h);
+    wchar_t old[MAX_PATH];
+    wcscpy(old, path);
+    wcscpy(old + wcslen(old) - 4, L".old.log");
     DeleteFile(old);
     MoveFile(path, old);
-    s_log = CreateFile(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+    return CreateFile(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
 }
 
 void Log(const char* fmt, ...)
 {
-    if (s_log == INVALID_HANDLE_VALUE)
+    if (!s_logOn)
         return;
     char line[512];
     SYSTEMTIME t;
@@ -94,13 +81,14 @@ void Log(const char* fmt, ...)
     line[n++] = '\n';
 
     EnterCriticalSection(&s_logCs);
-    if (GetFileSize(s_log, NULL) > kLogMaxSize)
-        RotateLog();
-    if (s_log != INVALID_HANDLE_VALUE) {
-        SetFilePointer(s_log, 0, NULL, FILE_END);
+    wchar_t path[MAX_PATH];
+    HANDLE h = LogFile(path) ? LogOpen(path) : INVALID_HANDLE_VALUE;
+    if (h != INVALID_HANDLE_VALUE) {
+        SetFilePointer(h, 0, NULL, FILE_END);
         DWORD w;
-        WriteFile(s_log, line, n, &w, NULL);
-        FlushFileBuffers(s_log);
+        WriteFile(h, line, n, &w, NULL);
+        FlushFileBuffers(h);
+        CloseHandle(h);
     }
     LeaveCriticalSection(&s_logCs);
 }
@@ -384,7 +372,7 @@ void ConfigSave()
         "; program to close when it holds the GPS port (empty = never)\r\n"
         "kill=%s\r\n"
         "hide_taskbar=%d\r\n"
-        "; OSMapsCE.log: 1 = kept (a card's VestaLogs, else beside the program; the Vesta's unit: removable media only)\r\n"
+        "; the log OSMapsCE_<boot>.log: 1 = kept (a card's VestaLogs, else beside the program; the Vesta's unit: removable media only)\r\n"
         "log=%d\r\n"
         "map_x=%d\r\n"
         "map_y=%d\r\n"

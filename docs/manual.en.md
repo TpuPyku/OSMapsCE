@@ -581,7 +581,7 @@ cache is over the limit, the app deletes the oldest files.
 ### Log
 
 "Вкл" (On) or "Выкл" (Off). Under the name is where the log is written, "некуда писать: нет карты памяти" (nowhere to
-write: no memory card) or "OSMapsCE.log: выключен" (OSMapsCE.log: off) ([section 15](#15-log-and-help)).
+write: no memory card) or "журнал выключен" (log is off) ([section 15](#15-log-and-help)).
 
 ### GPS
 
@@ -750,9 +750,11 @@ Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/cop
 
 ## 15. Log and help
 
-The log is off by default. The switch is "Настройки → Журнал" (Settings → Log). The file `OSMapsCE.log` holds
-requests, network errors, GPS and routes. When the file reaches 256 KB, it becomes `OSMapsCE.old.log`, and a new one
-starts.
+The log is off by default. The switch is "Настройки → Журнал" (Settings → Log). The log holds requests, network
+errors, GPS and routes. Each start of the HU gets a file of its own, as our other programs do: `OSMapsCE_0012.log`
+(the start's number), and once the clock knows the date, `OSMapsCE_0012_2026-12-02.log`. The files of the last 30
+starts are kept. When a file reaches 256 KB, it becomes `OSMapsCE_0012.old.log` (with the date,
+`OSMapsCE_0012_2026-12-02.old.log`), and a new one starts.
 
 On the Lada Vesta the log is written only to an SD card or a flash drive, into the `VestaLogs` folder. It is never
 written to the HU's built-in memory. Without a card or a flash drive there is no log. On other devices the log goes
@@ -764,7 +766,7 @@ to the memory card, and without one next to the app.
   the app also takes the date from GPS.
 - Delete `OSMapsCE.ini` to get the default settings back. The `Cache` folder can be deleted too.
 
-If you have a problem, send `OSMapsCE.log` and `OSMapsCE.old.log`. Questions and bugs go to
+If you have a problem, send the `OSMapsCE_*.log` files of the start when it happened. Questions and bugs go to
 [Issues](https://github.com/TpuPyku/OSMapsCE/issues).
 
 ---

@@ -68,7 +68,7 @@ COM%d не открывается	COM%d does not open
 %d ГБ	%d GB
 %d МБ	%d MB
 некуда писать: нет карты памяти	nowhere to write: no memory card
-OSMapsCE.log: выключен	OSMapsCE.log: off
+журнал выключен	log is off
 Журнал	Log
 Вкл	On
 Выкл	Off
