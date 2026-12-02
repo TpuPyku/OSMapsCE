@@ -12,6 +12,10 @@ on:
         default: all
         type: choice
         options: [all, trunk, app]
+      disk:
+        description: 'И на Яндекс.Диск (лимит загрузки Диска - за 30 дней; плановые прогоны 1-го и 15-го льют туда сами)'
+        type: boolean
+        default: false
   schedule:
     # 22:00 UTC = 01:00 Moscow (GitHub may start a scheduled run hours late - 2026-11-02: 03:00 queued at 10:12).
     # The own server weekly (Sunday's night); Yandex Disk only twice a month - the 1st and the 15th (the user
@@ -66,8 +70,9 @@ jobs:
       # Disk's upload limit ran out), without its key onto the owner's Yandex Disk; only its entry into the artifact
       - run: python offline/release_regions.py build ${{ matrix.region }} dist
         env:
-          # onto Yandex Disk as well only on the 1st/15th schedule's run (its cron; the Disk's upload limit)
-          MAPS_DISK_TOO: ${{ github.event.schedule == '0 22 1,15 * *' && '1' || '' }}
+          # onto Yandex Disk as well only on the 1st/15th schedule's run (its cron; the Disk's upload limit) or a
+          # hand-started one with 'disk' ticked (the user 2026-12-02: the 1st's run missed)
+          MAPS_DISK_TOO: ${{ (github.event.schedule == '0 22 1,15 * *' || inputs.disk) && '1' || '' }}
           YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
           MAPS_SSH_KEY: ${{ secrets.MAPS_SSH_KEY }}
           MAPS_HOST: ${{ secrets.MAPS_HOST }}
