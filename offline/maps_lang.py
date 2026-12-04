@@ -73,4 +73,15 @@ EN = {
     'Камеры': 'Cameras',
     ', камеры не скачаны (%s)': ', cameras not downloaded (%s)',
     ', камер и опасностей: %d (данные камер: New Navitel)': ', cameras and dangers: %d (camera data: New Navitel)',
+    'файл набора не сходится: %s': 'a file of the set does not match: %s',
+    'на флешке не хватает места для набора: нужно %.1f МБ': 'not enough room on the drive for the set: %.1f MB needed',
+    'Набор VestaHome %s': 'VestaHome set %s',
+    'Набор VestaHome': 'VestaHome set',
+    'набор VestaHome не записан: %s': 'the VestaHome set not written: %s',
+    'Набор VestaHome %s записан: в ГУ «Навигация» → «Да», затем выключите и включите ГУ. ':
+        'VestaHome set %s written: on the head unit "Navigation" -> "Yes", then turn the unit off and on. ',
+    'Набор VestaHome %s записан; на флешке чужой UPDATE\\Updater.exe оставлен — ставьте набор '
+    'из VestaHome: «О системе» → «Обновить». ':
+        'VestaHome set %s written; the drive\'s own UPDATE\\Updater.exe kept - install the set from VestaHome: '
+        '"About" -> "Update". ',
 }

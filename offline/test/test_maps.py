@@ -11,6 +11,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import zlib
 import unittest.mock
 import urllib.error
 import zipfile
@@ -21,6 +22,9 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import make_region       # noqa: E402
 import maps_app          # noqa: E402
+import vbundle           # noqa: E402
+
+maps_app.SET = None   # (an app without VestaHome's set: the maps alone - Set has it)
 import release_regions   # noqa: E402
 from test_tools import TINY, make_pmtiles, mvt, mvt_kinds, pack_tiles, read   # noqa: E402
 
@@ -555,7 +559,7 @@ class Maps(unittest.TestCase):
                 self.assertFalse(thread.called)                                     # nothing chosen: nothing
                 app.chosen = {'a_oblast'}
                 app.write_chosen()
-                self.assertEqual(thread.call_args[1]['args'][1:], ([cat['regions'][0]], drive, True, True, True))   # no
+                self.assertEqual(thread.call_args[1]['args'][1:], ([cat['regions'][0]], drive, True, True, True, False))   # no
                                                                                    # trunk roads, no overview there: too
                 self.assertEqual(app.go['text'], 'Отменить запись')                 # busy: the button cancels
                 self.assertEqual(str(app.go['style']), 'Busy.TButton')
@@ -569,7 +573,7 @@ class Maps(unittest.TestCase):
                 self.assertFalse(app.stop.is_set())                                 # the next one not stopped
                 app.chosen = {'overview'}                                           # that row alone: both
                 app.write_chosen()
-                self.assertEqual(thread.call_args[1]['args'][1:], ([], drive, True, True, True))   # (cameras: on)
+                self.assertEqual(thread.call_args[1]['args'][1:], ([], drive, True, True, True, False))   # (cameras: on; no set)
                 app.on_done(None)
                 self.assertEqual(app.go['text'], 'Собрать выбранные карты')   # (renamed: the user 2026-11-12)
                 self.assertEqual(str(app.go['style']), 'Go.TButton')
@@ -1086,6 +1090,72 @@ class Maps(unittest.TestCase):
         kinds = {'C:\\': 3, 'E:\\': 2, 'F:\\': 2}                          # 2: removable (a card, a flash drive)
         mask = 1 << 2 | 1 << 4 | 1 << 5                                    # C:, E:, F:
         self.assertEqual(maps_app.removable_drives(lambda: mask, kinds.get), ['E:\\', 'F:\\'])
+
+
+class Set(unittest.TestCase):
+    """VestaHome's set the app carries (the user 2026-12-04): written before the maps, its outcome kept in the status."""
+
+    def setUp(self):
+        import queue
+        import threading
+        self.d = tempfile.mkdtemp()
+        self.card = os.path.join(self.d, 'card')
+        os.makedirs(self.card)
+        b = os.path.join(self.d, 'bundle', 'VestaBundle')
+        os.makedirs(os.path.join(b, 'SDMMC', 'OSMapsCE'))
+        for name, data in (('VestaHomeInstall.exe', b'MZ VHINSTVER:1.3.1\0'), ('VestaHomeInstall.sig', b's'),
+                           (os.path.join('SDMMC', 'OSMapsCE', 'A.exe'), b'app')):
+            with open(os.path.join(b, name), 'wb') as f:
+                f.write(data)
+        with open(os.path.join(b, 'bundle.txt'), 'w', newline='') as f:
+            f.write('version=261204-0001\r\npart=p\r\nfile=%08x 3 SDMMC\\OSMapsCE\\A.exe\r\n' % zlib.crc32(b'app'))
+        self.app = type('A', (), {})()
+        self.app.news, self.app.stop = queue.Queue(), threading.Event()
+        self.app.tell = maps_app.App.tell.__get__(self.app)
+        self.app.write_set = maps_app.App.write_set.__get__(self.app)
+        self.app.write_all = unittest.mock.Mock()
+        self.set = unittest.mock.patch.object(maps_app, 'SET', b)
+        self.set.start()
+
+    def tearDown(self):
+        self.set.stop()
+        shutil.rmtree(self.d)
+
+    def news(self):
+        got = []
+        while not self.app.news.empty():
+            got.append(self.app.news.get())
+        return got
+
+    def test_the_set_alone(self):
+        maps_app.App.write_job(self.app, [], self.card, False, False, False, True)
+        self.assertEqual(vbundle.on_card(self.card), '261204-0001')
+        self.assertTrue(os.path.isfile(os.path.join(self.card, 'UPDATE', 'Updater.exe')))
+        self.assertFalse(self.app.write_all.called)
+        self.assertIn('261204-0001', self.news()[-1][1])
+
+    def test_the_set_then_the_maps(self):
+        maps_app.App.write_job(self.app, ['r'], self.card, True, False, True, True)
+        self.app.write_all.assert_called_once_with(['r'], self.card, True, False, True, self.app.set_note)
+        self.assertIn('261204-0001', self.app.set_note)
+
+    def test_the_maps_alone(self):
+        maps_app.App.write_job(self.app, ['r'], self.card, False, False, False, False)
+        self.assertIsNone(vbundle.on_card(self.card))
+        self.assertEqual(self.app.set_note, '')
+
+    def test_a_foreign_starter_said(self):
+        os.makedirs(os.path.join(self.card, 'UPDATE'))
+        with open(os.path.join(self.card, 'UPDATE', 'Updater.exe'), 'wb') as f:
+            f.write(b'MZ MortScript')
+        maps_app.App.write_job(self.app, [], self.card, False, False, False, True)
+        self.assertIn('UPDATE\\Updater.exe', self.app.set_note)
+
+    def test_a_failure_in_its_words(self):
+        with unittest.mock.patch.object(vbundle, 'write', side_effect=vbundle.SetError('room', 15.5)):
+            with self.assertRaises(RuntimeError) as e:
+                maps_app.App.write_job(self.app, [], self.card, False, False, False, True)
+        self.assertIn('15.5', str(e.exception))
 
 
 class English(unittest.TestCase):

@@ -193,6 +193,14 @@ cameras from both Russia's and Ukraine's files. The files are downloaded once pe
 Regions written by a loader older than 1.3 have no `cams.lay`: press "Обновить камеры" to get the cameras on the map.
 If the database cannot be downloaded, the maps are still written and the status line says "cameras not downloaded".
 
+**The VestaHome set.** Since version 1.4 the loader can write the whole VestaHome set to the card along with the
+maps: VestaHome, OSMapsCE, the widget examples, the radio logos, the add-ons VestaAuto and VestaTrip, and VestaFiles with
+VestaNote. To do this, tick "Набор VestaHome …" (VestaHome set) at the bottom of the window (on by default). The set can
+also be written alone, without regions. Every file is checked after writing. On a unit with the stock shell, insert the
+card, press "Navigation" and answer "Yes". Then turn the unit off and on: the set installs while the unit starts, and
+VestaHome opens afterwards. If VestaHome is already installed, install the set from "About" -> "Update". The regions'
+maps stay on the card.
+
 The loader runs on Windows 7 and later. Windows 7 needs Service Pack 1 and the KB2533623 update.
 
 ---

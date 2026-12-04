@@ -25,6 +25,7 @@ import zipfile
 import pmextract
 import release_regions
 import speedcams
+import vbundle
 import yadisk
 from maps_lang import EN
 
@@ -85,7 +86,7 @@ def region_title(r):
 MAXZOOM = 15   # Protomaps' deepest: the house numbers, the car parks
 STATE = {'new': T('нет'), 'update': T('есть новее'), 'ok': T('свежая')}
 kTilesPart = 0.75   # a region's progress: its tiles up to here, then the release's zip (the graph, the search)
-RELEASE = '1.3'   # the loader's own number, raised by hand (it changes less often than OSMapsCE); the date: build_app.bat's
+RELEASE = '1.4'   # the loader's own number, raised by hand (it changes less often than OSMapsCE); the date: build_app.bat's
 try:
     from app_build import BUILD
 except ImportError:   # (run from the sources)
@@ -551,6 +552,10 @@ def box_area(rings):
 INK, PANEL, ROW, TEXT, DIM, ACCENT = '#0E1013', '#1A1D22', '#23272E', '#F5F3EE', '#AAB0B8', '#FF6B1A'
 FRESH, EDGE = '#2E5D45', '#4A505A'   # the map: a region on the drive and fresh; the regions' borders
 WHITE, BLACK = '#FFFFFF', '#000000'   # ... one with an update on the drive (the user 2026-10-30), its edge
+# VestaHome's set the app carries (VestaHome's tools/make_bundle_payload.py at its build; the user 2026-12-04): written
+# onto the card with the maps; None - an app without it
+SET = vbundle.here(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))))
+SET_ERROR = {'crc': T('файл набора не сходится: %s'), 'room': T('на флешке не хватает места для набора: нужно %.1f МБ')}
 GO, BUSY, STOPPING = T('Собрать выбранные карты'), T('Отменить запись'), T('Отмена…')   # the button (the user 2026-11-12:
                                                     # renamed); while it writes it cancels (the user 2026-10-30)
 MAP_W, MAP_H = 560, 520
@@ -572,6 +577,7 @@ class App:
         self.find = tk.StringVar()
         self.status = tk.StringVar(value=T('Загрузка списка областей…'))
         self.cams_on = tk.BooleanVar(value=True)   # the cameras with each region written (the user 2026-11-22)
+        self.set_on = tk.BooleanVar(value=SET is not None)   # VestaHome's set with them (the user 2026-12-04)
         self.style()
         self.layout()
         self.find.trace_add('write', lambda *a: self.refresh())
@@ -654,6 +660,9 @@ class App:
         self.go.pack(side='left')
         ttk.Checkbutton(bottom, text=T('Камеры и опасности (New Navitel)'),
                         variable=self.cams_on).pack(side='left', padx=12)
+        if SET:
+            ttk.Checkbutton(bottom, text=T('Набор VestaHome %s') % vbundle.read_file(os.path.join(SET, 'bundle.txt'))[0],
+                            variable=self.set_on).pack(side='left')
         ttk.Button(bottom, text=T('Удалить с флешки'), command=self.remove_chosen).pack(side='right')
         ttk.Button(bottom, text=T('Обновить камеры'), command=self.update_cams).pack(side='right', padx=6)
 
@@ -841,10 +850,10 @@ class App:
             self.stop.set()
             self.go.configure(text=STOPPING)
             self.go.state(['disabled'])
-        elif entries or trunk or overview:
+        elif entries or trunk or overview or self.set_on.get():
             self.go.configure(text=BUSY, style='Busy.TButton')
-            threading.Thread(target=self.work, args=(self.write_all, entries, drive, trunk, overview,
-                                                     self.cams_on.get()), daemon=True).start()
+            threading.Thread(target=self.work, args=(self.write_job, entries, drive, trunk, overview,
+                                                     self.cams_on.get(), self.set_on.get()), daemon=True).start()
 
     def on_done(self, _):   # the writing over (or failed, or stopped): the button back
         self.stop.clear()
@@ -962,10 +971,30 @@ class App:
         self.news.put(('progress', part))
         self.news.put(('status', '%s: %s' % (head, text)))
 
-    def write_all(self, entries, drive, trunk, overview=False, cams=False):
+    def write_job(self, entries, drive, trunk, overview, cams, with_set):   # the set first (small), then the maps
+        self.set_note = ''
+        if with_set:
+            self.write_set(drive)
+        if entries or trunk or overview:
+            self.write_all(entries, drive, trunk, overview, cams, self.set_note)
+
+    def write_set(self, drive):
+        """VestaHome's set onto the card (vbundle.write); its outcome kept for the maps' status after."""
+        ver = vbundle.read_file(os.path.join(SET, 'bundle.txt'))[0]
+        try:
+            got = vbundle.write(SET, drive, lambda part, text: self.tell(T('Набор VestaHome'), part, text))
+        except vbundle.SetError as e:
+            raise RuntimeError(T('набор VestaHome не записан: %s') % (SET_ERROR[e.kind] % e.arg)) from e
+        self.set_note = (T('Набор VestaHome %s записан: в ГУ «Навигация» → «Да», затем выключите и включите ГУ. ') % ver
+                         if got == 'ok' else
+                         T('Набор VestaHome %s записан; на флешке чужой UPDATE\\Updater.exe оставлен — ставьте набор '
+                           'из VestaHome: «О системе» → «Обновить». ') % ver)
+        self.news.put(('status', self.set_note))
+
+    def write_all(self, entries, drive, trunk, overview=False, cams=False, note=''):
         """The regions, the overview, the trunk roads into the PC's temp folder, then all onto the card (copy_to); the
         bar for the whole job (the user 2026-10-29: full before the end) - each a part of it, the copy the last; then
-        the regions' cameras (cams: the checkbox) straight onto the card."""
+        the regions' cameras (cams: the checkbox) straight onto the card. note: before the status (the set's)."""
         total = len(entries) + (1 if trunk else 0) + (1 if overview else 0) + 1
         stage = stage_dir()
         done = self.write_stage(entries, stage, drive, trunk, total, overview)
@@ -974,7 +1003,7 @@ class App:
             drop_old_trunk(drive)
         shutil.rmtree(stage, ignore_errors=True)   # (an error before: kept - the next time goes on there)
         done += self.add_cams(drive, [e['name'] for e in entries]) if cams else ''
-        self.news.put(('status', done + T('. Флешку — в ГУ (папка OSMapsData в корне).')))
+        self.news.put(('status', note + done + T('. Флешку — в ГУ (папка OSMapsData в корне).')))
         self.news.put(('catalog', self.cat))
 
     def write_stage(self, entries, stage, drive, trunk, total, overview=False):   # the regions, the overview, the

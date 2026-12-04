@@ -14,3 +14,4 @@ offline/app_build.py
 offline/app.ico
 .mosapi
 OSMapsCE/favorites.txt
+offline/bundle/
