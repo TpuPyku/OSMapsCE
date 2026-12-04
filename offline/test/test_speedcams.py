@@ -18,8 +18,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ['OSMAPS_LANG'] = 'ru'
 sys.path.insert(0, os.path.dirname(HERE))
 import maps_app    # noqa: E402
-
-maps_app.SET = None   # (an app without VestaHome's set: the maps alone - test_maps.Set has it)
 import speedcams   # noqa: E402
 
 CSV = ('IDX,X,Y,TYPE,SPEED,DirType,Direction\r\n'
@@ -294,7 +292,7 @@ class Loader(unittest.TestCase):
         finally:
             app.root.destroy()
         self.assertEqual(started, [(app.cams_only, self.card),
-                                   (app.write_job, [self.cat['regions'][0]], self.card, True, True, True, False)])
+                                   (app.write_all, [self.cat['regions'][0]], self.card, True, True, True)])
 
 
 if __name__ == '__main__':
