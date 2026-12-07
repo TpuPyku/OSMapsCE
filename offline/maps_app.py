@@ -556,15 +556,79 @@ GO, BUSY, STOPPING = T('Собрать выбранные карты'), T('От�
 MAP_W, MAP_H = 560, 520
 
 
+class RegionMap:
+    """The regions' map on a canvas - the loader's and VestaHome-Setup's (the user 2026-12-07): their outlines lit as
+    region_look says (paint), a click on one - on_pick(name), a drag moves the map, the wheel nearer / farther, the
+    region under the mouse titled on top (title(name))."""
+
+    def __init__(self, tk, parent, w, h, on_pick, title):
+        self.w, self.h, self.on_pick, self.title = w, h, on_pick, title
+        self.shapes, self.press = None, None
+        self.canvas = tk.Canvas(parent, width=w, height=h, bg=PANEL, highlightthickness=0)
+        self.canvas.create_text(w // 2, h // 2, text=T('Карта областей загружается…'), fill=DIM, tags='note')
+        self.hover = self.canvas.create_text(12, 12, anchor='nw', text='', fill=TEXT, font=('Segoe UI', 11, 'bold'))
+        for event, handler in (('<ButtonPress-1>', self.press_at), ('<B1-Motion>', self.drag),
+                               ('<ButtonRelease-1>', self.release), ('<MouseWheel>', self.wheel),
+                               ('<Motion>', self.motion)):
+            self.canvas.bind(event, handler)
+
+    def show(self, shapes):   # the outlines ({name: rings}; None - none known: the list alone)
+        self.shapes = shapes
+        self.canvas.delete('region')
+        self.canvas.itemconfigure('note', text='' if shapes else T('Карты областей нет — выбор по списку'))
+        if not shapes:
+            return
+        xy = fit(shapes, self.w, self.h)
+        for name in sorted(shapes, key=lambda n: -box_area(shapes[n])):   # the big ones first: the small on top
+            for ring in shapes[name]:
+                self.canvas.create_polygon([c for p in ring for c in xy(*p)], fill=ROW, outline=EDGE,
+                                           tags=('region', 'r:' + name))
+        self.canvas.tag_raise(self.hover)
+
+    def paint(self, chosen, st):
+        for name in self.shapes or ():
+            fill, edge = region_look(name in chosen, st.get(name))
+            self.canvas.itemconfigure('r:' + name, fill=fill, outline=edge)
+
+    def region_at(self, x, y):
+        for item in reversed(self.canvas.find_overlapping(x, y, x, y)):
+            for tag in self.canvas.gettags(item):
+                if tag.startswith('r:'):
+                    return tag[2:]
+        return None
+
+    def press_at(self, e):
+        self.press, self.last, self.moved = (e.x, e.y), (e.x, e.y), False
+
+    def drag(self, e):
+        if self.press and (abs(e.x - self.press[0]) > 4 or abs(e.y - self.press[1]) > 4):
+            self.moved = True
+        if self.press and self.moved:
+            self.canvas.move('region', e.x - self.last[0], e.y - self.last[1])
+            self.last = (e.x, e.y)
+
+    def release(self, e):
+        name = self.region_at(e.x, e.y) if self.press and not self.moved else None
+        self.press = None
+        if name:
+            self.on_pick(name)
+
+    def wheel(self, e):
+        f = 1.25 if e.delta > 0 else 0.8
+        self.canvas.scale('region', e.x, e.y, f, f)
+
+    def motion(self, e):
+        name = self.region_at(e.x, e.y)
+        self.canvas.itemconfigure(self.hover, text=self.title(name) if name else '')
+
+
 class App:
     def __init__(self, tk, ttk):
         self.tk, self.ttk = tk, ttk
         self.news = queue.Queue()
         self.stop = threading.Event()   # "Отменить запись": the job's next progress raises Cancelled
         self.cat = {'regions': []}
-        self.shapes = None
         self.chosen = set()
-        self.press = None
         self.root = tk.Tk()
         self.root.title(APP + ' ' + app_version())
         self.root.configure(bg=INK)
@@ -623,14 +687,9 @@ class App:
                               'перетаскивание — сдвинуть карту'), style='Dim.TLabel').pack(side='left', padx=6)
         middle = ttk.Frame(self.root)
         middle.pack(fill='both', expand=True, padx=12, pady=8)
-        self.map = self.tk.Canvas(middle, width=MAP_W, height=MAP_H, bg=PANEL, highlightthickness=0)
+        self.regions = RegionMap(self.tk, middle, MAP_W, MAP_H, self.map_pick, self.map_title)
+        self.map = self.regions.canvas
         self.map.pack(side='left', fill='both')
-        self.map.create_text(MAP_W // 2, MAP_H // 2, text=T('Карта областей загружается…'), fill=DIM, tags='note')
-        self.hover = self.map.create_text(12, 12, anchor='nw', text='', fill=TEXT, font=('Segoe UI', 11, 'bold'))
-        for event, handler in (('<ButtonPress-1>', self.map_press), ('<B1-Motion>', self.map_drag),
-                               ('<ButtonRelease-1>', self.map_release), ('<MouseWheel>', self.map_wheel),
-                               ('<Motion>', self.map_motion)):
-            self.map.bind(event, handler)
         self.tree = ttk.Treeview(middle, columns=('size', 'have', 'state', FILES, DISK), height=16, selectmode='none')
         for col, text, w in (('#0', T('Область'), 280), ('size', T('Граф и поиск'), 100), ('have', T('На флешке'), 100),
                              ('state', T('Состояние'), 100), (FILES, T('С сервера'), 100), (DISK, T('С Я.Диска'), 140)):
@@ -752,59 +811,21 @@ class App:
             self.refresh()
         return 'break'
 
-    # ---- the map: the regions' outlines, lit as their rows
+    # ---- the map (RegionMap): the regions' outlines, lit as their rows
 
     def on_outlines(self, shapes):
-        self.shapes = shapes
-        self.map.delete('region')
-        self.map.itemconfigure('note', text='' if shapes else T('Карты областей нет — выбор по списку'))
-        if not shapes:
-            return
-        xy = fit(shapes, MAP_W, MAP_H)
-        for name in sorted(shapes, key=lambda n: -box_area(shapes[n])):   # the big ones first: the small on top
-            for ring in shapes[name]:
-                self.map.create_polygon([c for p in ring for c in xy(*p)], fill=ROW, outline=EDGE,
-                                        tags=('region', 'r:' + name))
-        self.map.tag_raise(self.hover)
+        self.regions.show(shapes)
         self.refresh()
 
     def paint(self, st):
-        for name in self.shapes or ():
-            fill, edge = region_look(name in self.chosen, st.get(name))
-            self.map.itemconfigure('r:' + name, fill=fill, outline=edge)
+        self.regions.paint(self.chosen, st)
 
-    def region_at(self, x, y):
-        for item in reversed(self.map.find_overlapping(x, y, x, y)):
-            for tag in self.map.gettags(item):
-                if tag.startswith('r:'):
-                    return tag[2:]
-        return None
+    def map_pick(self, name):
+        self.chosen = toggled(self.chosen, name)
+        self.refresh()
 
-    def map_press(self, e):
-        self.press, self.last, self.moved = (e.x, e.y), (e.x, e.y), False
-
-    def map_drag(self, e):
-        if self.press and (abs(e.x - self.press[0]) > 4 or abs(e.y - self.press[1]) > 4):
-            self.moved = True
-        if self.press and self.moved:
-            self.map.move('region', e.x - self.last[0], e.y - self.last[1])
-            self.last = (e.x, e.y)
-
-    def map_release(self, e):
-        name = self.region_at(e.x, e.y) if self.press and not self.moved else None
-        self.press = None
-        if name:
-            self.chosen = toggled(self.chosen, name)
-            self.refresh()
-
-    def map_wheel(self, e):
-        f = 1.25 if e.delta > 0 else 0.8
-        self.map.scale('region', e.x, e.y, f, f)
-
-    def map_motion(self, e):
-        name = self.region_at(e.x, e.y)
-        titles = {r['name']: row_title(r) for r in self.cat['regions']}
-        self.map.itemconfigure(self.hover, text=titles.get(name, name or ''))
+    def map_title(self, name):
+        return next((row_title(r) for r in self.cat['regions'] if r['name'] == name), name)
 
     # ----
 

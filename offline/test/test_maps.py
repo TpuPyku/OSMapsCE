@@ -1057,26 +1057,50 @@ class Maps(unittest.TestCase):
             x0, y0, x1, y1 = app.map.bbox(items[0])
             cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
             ev = lambda x, y: type('E', (), {'x': x, 'y': y})()             # noqa: E731
-            app.map_press(ev(cx, cy))
-            app.map_release(ev(cx, cy))
+            app.regions.press_at(ev(cx, cy))
+            app.regions.release(ev(cx, cy))
             self.assertEqual(app.chosen, {'a_oblast'})
             self.assertEqual(app.map.itemcget(items[0], 'fill'), maps_app.ACCENT)
             self.assertEqual(app.tree.item('a_oblast', 'tags'), ('chosen',))   # the list too
-            app.map_press(ev(cx, cy))
-            app.map_drag(ev(cx + 40, cy))
-            app.map_release(ev(cx + 40, cy))
+            app.regions.press_at(ev(cx, cy))
+            app.regions.drag(ev(cx + 40, cy))
+            app.regions.release(ev(cx + 40, cy))
             self.assertEqual(app.chosen, {'a_oblast'})                          # a drag: nothing picked
             nx0 = app.map.bbox(items[0])[0]
             self.assertEqual(nx0, x0 + 40)                                      # the map moved with it
-            app.map_press(ev(cx + 40, cy))
-            app.map_release(ev(cx + 40, cy))
+            app.regions.press_at(ev(cx + 40, cy))
+            app.regions.release(ev(cx + 40, cy))
             self.assertEqual(app.chosen, set())                                 # again: let go
             self.assertNotEqual(app.map.itemcget(items[0], 'fill'), maps_app.ACCENT)
-            app.map_press(ev(2, 2))
-            app.map_release(ev(2, 2))
+            app.regions.press_at(ev(2, 2))
+            app.regions.release(ev(2, 2))
             self.assertEqual(app.chosen, set())                                 # no region there
-            app.map_wheel(type('E', (), {'x': cx, 'y': cy, 'delta': 120})())
+            app.regions.motion(ev(cx + 40, cy))
+            self.assertEqual(app.map.itemcget(app.regions.hover, 'text'), 'Альфа')   # under the mouse: its title
+            app.regions.motion(ev(2, 2))
+            self.assertEqual(app.map.itemcget(app.regions.hover, 'text'), '')
+            app.regions.wheel(type('E', (), {'x': cx, 'y': cy, 'delta': 120})())
             self.assertGreater(app.map.bbox(items[0])[2] - app.map.bbox(items[0])[0], x1 - x0)   # nearer
+            w = app.map.bbox(items[0])[2] - app.map.bbox(items[0])[0]
+            app.regions.wheel(type('E', (), {'x': cx, 'y': cy, 'delta': -120})())
+            self.assertLess(app.map.bbox(items[0])[2] - app.map.bbox(items[0])[0], w)   # farther
+            app.regions.press_at(ev(cx, cy))                                    # a jitter of 4 px: still a click
+            app.regions.drag(ev(cx + 4, cy - 4))
+            app.regions.release(ev(cx + 4, cy - 4))
+            self.assertEqual(app.chosen, {'a_oblast'})
+            app.regions.press_at(ev(cx, cy))
+            app.regions.drag(ev(cx, cy + 5))                                    # 5: a drag
+            app.regions.release(ev(cx, cy + 5))
+            self.assertEqual(app.chosen, {'a_oblast'})
+            app.regions.press_at(ev(cx, cy + 5))
+            app.regions.drag(ev(cx + 5, cy + 5))                                # (across too)
+            app.regions.release(ev(cx + 5, cy + 5))
+            self.assertEqual(app.chosen, {'a_oblast'})
+            app.on_outlines(dict(shapes, c_city=[[[41, 51], [42, 51], [42, 52], [41, 52], [41, 51]]]))   # inside a
+            sx0, sy0, sx1, sy1 = app.map.bbox(app.map.find_withtag('r:c_city')[0])
+            app.regions.press_at(ev((sx0 + sx1) // 2, (sy0 + sy1) // 2))
+            app.regions.release(ev((sx0 + sx1) // 2, (sy0 + sy1) // 2))
+            self.assertEqual(app.chosen, {'a_oblast', 'c_city'})                # the small one on top: picked
             app.on_outlines(None)
             self.assertEqual(app.map.find_withtag('region'), ())                # no outlines: none drawn
         finally:
