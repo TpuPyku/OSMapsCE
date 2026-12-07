@@ -715,6 +715,21 @@ together with it.
 - **"ДОМОЙ"** (Home) goes back to VestaHome, and the map keeps running.
 - **GPS** is shared: if VestaHome already reads the GPS port, OSMapsCE takes the data from it.
 - **Voice prompts** play over the radio ([section 12](#12-voice-prompts)).
+- **Trips from the trip computer.** The VestaTrip add-on opens OSMapsCE with a recorded trip: its way is drawn as a
+  line in the accent color with dots (one point every 5 minutes, straight lines between them), the start is a filled
+  circle, the end is a ring. The map shows the whole trip and does not follow the car. The trip's name is at the top
+  right. A tap on it shows the whole trip again, "×" closes it and returns the map as it was. If the trip is not in
+  the file, "Поездка не найдена" (Trip not found) shows for a few seconds.
+
+### Commands for add-ons
+
+Add-ons give OSMapsCE a command on its command line at start, or as a VestaHome message (`VhapSend`) to the running
+program. The fields are separated by tabs:
+
+- `route<TAB>lat=<latitude><TAB>lon=<longitude><TAB>name=<name>`: a route from the car to the point.
+- `track<TAB>file=<full path of track_YYYY.csv><TAB>id=<trip id><TAB>name=<label>`: a trip's way. VestaTrip's file:
+  UTF-8, `;` between the fields, a decimal comma, lines `id;время;широта;долгота;скорость_кмч`. Only the lines with
+  that `id` are taken, at most 2000 points. The file is read in parts, so a big file of a whole year does no harm.
 
 ---
 

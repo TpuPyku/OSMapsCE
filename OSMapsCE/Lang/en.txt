@@ -287,3 +287,5 @@ GPS: поиск · %d	GPS: searching · %d
 Куда: %s · заездов: %d	To: %s · stops: %d
 Да	Yes
 Нет	No
+Поездка	Trip
+Поездка не найдена	Trip not found
