@@ -80,8 +80,8 @@ UA = {'User-Agent': 'OSMapsCE-make_region (+https://github.com/TpuPyku/OSMapsCE)
 PARKING = {'moscow_oblast': os.path.join(HERE, 'data', 'moscow_parking.lay')}
 
 
-def get(url):
-    return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read().decode()
+def get(url):   # (tries: below)
+    return tries(lambda: urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read().decode(), url)
 
 
 def district_links(html):
@@ -158,7 +158,8 @@ def dated_urls(url, today):
 
 
 def fetch(url, path):
-    """fetch_tries; Geofabrik's "latest" missing (404) - its dated extracts of the last days, newest first."""
+    """fetch_tries; Geofabrik's "latest" missing (404) - its dated extracts of the last days, newest first. (No
+    mirror when Geofabrik is not reached: openstreetmap.fr has none of its 28 extracts taken here, checked 2026-12-07.)"""
     try:
         return fetch_tries(url, path)
     except urllib.error.HTTPError as e:
@@ -175,18 +176,21 @@ def fetch(url, path):
                     raise
 
 
-def fetch_tries(url, path):
-    """fetch_once, tried again when the source was not reached or broke off (a missing file - an HTTP error - not)."""
+def tries(do, url):
+    """do() tried again when the source was not reached, broke off or its server failed (5xx: 2026-12-02,
+    openstreetmap.fr's 502 for its pages); a missing file or a refusal (4xx) not."""
     for n in range(kTries):
         try:
-            return fetch_once(url, path)
-        except urllib.error.HTTPError:
-            raise
-        except OSError as e:   # (URLError, a reset, a timeout)
-            if n == kTries - 1:
+            return do()
+        except OSError as e:   # (HTTPError, URLError, a reset, a timeout)
+            if (isinstance(e, urllib.error.HTTPError) and e.code < 500) or n == kTries - 1:
                 raise
             print('%s: %s - again in %d s' % (url, e, pause(n)), flush=True)
             time.sleep(pause(n))
+
+
+def fetch_tries(url, path):
+    return tries(lambda: fetch_once(url, path), url)
 
 
 def fetch_once(url, path):

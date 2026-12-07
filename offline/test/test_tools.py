@@ -1279,6 +1279,37 @@ class Tools(unittest.TestCase):
         self.assertEqual(waits, [60, 120, 240, 300, 300, 300, 300])
         self.assertEqual(make_region.kTries, 8)
 
+    def test_fetch_5xx_again(self):
+        """2026-12-02: openstreetmap.fr answered 502 for its pages - 25 regions' jobs and the publishing failed at the
+        regions' list. A server's 5xx tried again (its pages and its files); a 4xx not."""
+        bad = make_region.urllib.error.HTTPError('x', 502, 'Bad Gateway', {}, None)
+        page = mock.MagicMock()
+        page.read.return_value = b'<a href="x_federal_district/">'
+        with mock.patch.object(make_region.urllib.request, 'urlopen', side_effect=[bad, bad, page]) as get, \
+                mock.patch.object(make_region.time, 'sleep') as sleep:
+            self.assertEqual(make_region.get('http://h/'), '<a href="x_federal_district/">')
+        self.assertEqual((get.call_count, sleep.call_count), (3, 2))
+        e500 = make_region.urllib.error.HTTPError('x', 500, 'Internal Server Error', {}, None)
+        with mock.patch.object(make_region.urllib.request, 'urlopen', side_effect=[e500, page]) as get, \
+                mock.patch.object(make_region.time, 'sleep'):
+            make_region.get('http://h/')
+        self.assertEqual(get.call_count, 2)   # (500: the first of a server's)
+        no = make_region.urllib.error.HTTPError('x', 499, 'Client Closed', {}, None)
+        with mock.patch.object(make_region.urllib.request, 'urlopen', side_effect=no) as get, \
+                mock.patch.object(make_region.time, 'sleep'):
+            self.assertRaises(make_region.urllib.error.HTTPError, make_region.get, 'http://h/')
+        self.assertEqual(get.call_count, 1)
+        down = make_region.urllib.error.URLError('Network is unreachable')
+        with mock.patch.object(make_region.urllib.request, 'urlopen', side_effect=down) as get, \
+                mock.patch.object(make_region.time, 'sleep'):
+            self.assertRaises(make_region.urllib.error.URLError, make_region.get, 'http://h/')
+        self.assertEqual(get.call_count, make_region.kTries)
+        out = os.path.join(self.tmp, 'got.pbf')
+        with mock.patch.object(make_region.urllib.request, 'urlopen', side_effect=bad) as get, \
+                mock.patch.object(make_region.time, 'sleep'):
+            self.assertRaises(make_region.urllib.error.HTTPError, make_region.fetch, 'http://h/a.pbf', out)
+        self.assertEqual(get.call_count, make_region.kTries)
+
     def test_ipv4_first(self):
         """A runner with no IPv6 route ("Network is unreachable" at once): the source's IPv4 addresses tried first,
         the IPv6 ones kept after them."""
