@@ -50,9 +50,9 @@ COM%d занят другой программой	COM%d is used by another prog
 поиск: %s %lu…	searching: %s %lu…
 COM%d не открывается	COM%d does not open
 Настройки карты	Map settings
-растровая, тайлы OSM	raster, OSM tiles
-векторная · детализация: %s	vector · detail: %s
-векторная · детализация: авто (%s)	vector · detail: auto (%s)
+онлайн, тайлы OSM	online, OSM tiles
+оффлайн · детализация: %s	offline · detail: %s
+оффлайн · детализация: авто (%s)	offline · detail: auto (%s)
 Карта	Map
 КАРТЫ	MAPS
 голос: %s · развязка: %s · платные: %s	voice: %s · junction: %s · tolls: %s
@@ -110,9 +110,9 @@ GPS не найден на COM1…COM9	No GPS found on COM1…COM9
 ТОЧНО?	SURE?
 %s %d,%d из %d,%d МБ	%s %d.%d of %d.%d MB
 Вид	Type
-векторная, OpenFreeMap	vector, OpenFreeMap
-Вектор	Vector
-Растр	Raster
+оффлайн, OpenFreeMap	offline, OpenFreeMap
+Оффлайн	Offline
+Онлайн	Online
 меньше деталей — быстрее рисуется	less detail draws faster
 по скорости устройства: сейчас %s	by the device's speed: now %s
 Детализация	Detail

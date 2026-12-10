@@ -4121,11 +4121,11 @@ static void DrawSettings(HDC dc)
     PageTop(dc, L"Настройки карты", s_setPressed == S_BACK, 400);
 
     if (!g_cfg.vector)
-        wcscpy(s, L"растровая, тайлы OSM");
+        wcscpy(s, L"онлайн, тайлы OSM");
     else if (g_cfg.detail)
-        _snwprintf(s, 160, Tr(L"векторная · детализация: %s"), Tr(kDetailLow[g_cfg.detail - 1]));
+        _snwprintf(s, 160, Tr(L"оффлайн · детализация: %s"), Tr(kDetailLow[g_cfg.detail - 1]));
     else
-        _snwprintf(s, 160, Tr(L"векторная · детализация: авто (%s)"), Tr(kDetailLow[VTileDetail()]));
+        _snwprintf(s, 160, Tr(L"оффлайн · детализация: авто (%s)"), Tr(kDetailLow[VTileDetail()]));
     MainRow(dc, 0, L"Карта", s, true);
     DrawCtl(dc, kSetCtl[S_MAPS], s_setPressed == S_MAPS, s_fontLabel, L"КАРТЫ");
     // (the voice's switch is in the route's sheet - no room for an eighth row here: its state said in this one)
@@ -4426,9 +4426,9 @@ static void MapsLine(HDC dc)   // the job's line, with the download's progress w
 static void MapsLook(HDC dc)
 {
     wchar_t s[64];
-    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"векторная, OpenFreeMap" : L"растровая, тайлы OSM", true);
+    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM", true);
     StepperAt(dc, kMapsCtl[M_KIND_PREV], kMapsCtl[M_KIND_NEXT], s_mapsPressed - M_KIND_PREV,
-              g_cfg.vector ? L"Вектор" : L"Растр");
+              g_cfg.vector ? L"Оффлайн" : L"Онлайн");
     if (g_cfg.detail)
         wcscpy(s, L"меньше деталей — быстрее рисуется");
     else
