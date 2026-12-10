@@ -455,6 +455,12 @@ static GpsState s_good;              // the last fix trusted
 static DWORD    s_seen;              // the last fix looked at (its tick)
 static int      s_jumps;             // fixes not trusted in a row
 static FixTrack s_track;             // the far ones agreeing with each other (junction.cpp FixTrust)
+// The car's own way (the user 2026-12-10, after Yandex Compass's article: the CAN module's speed added up,
+// junction.cpp CarWay) and it at the last trusted fix: with it a far fix is judged by the way the car has gone
+// (FixTrustCar: GPS jammed or spoofed), and the car is led on by it - anywhere on the route, not only into a tunnel,
+// as far as the route goes, standing when the car stands
+static CarWay   s_car, s_goodCar;
+static CarScale s_scale;             // GPS's metres per the car's, learnt on trusted fixes
 static bool     s_dead;              // the car shown is led along the route's line
 static int      s_deadSerial, s_deadSeg;   // the route and the segment it is led from, its point there
 static double   s_deadAt[2], s_deadMax;
@@ -479,6 +485,24 @@ static double TunnelAhead(const double* ll, int np, const RouteInfo& ri, int* se
     return *seg < 0 ? -1 : RouteStretch(ll, np, *seg, at, kTunnelAheadM, kDeadM, 25, 100, TunnelAt, NULL);
 }
 
+// The car's metres since the last trusted fix, in GPS's (false: no car data then or now, or a gap between)
+static bool CarSince(double* m)
+{
+    if (!CarWaySince(s_car, s_goodCar, m))
+        return false;
+    *m *= CarScaleK(&s_scale);
+    return true;
+}
+
+static bool FixTrusted(const GpsState& f)   // by the car's way when known, else by the far fixes agreeing in time
+{
+    double way;
+    if (CarSince(&way))
+        return FixTrustCar(&s_track, s_good.lon, s_good.lat, way, f.lon, f.lat, s_car.m * CarScaleK(&s_scale));
+    return FixTrust(&s_track, s_good.lon, s_good.lat, s_good.speedKmh, s_good.fixTick, f.lon, f.lat, f.speedKmh,
+                    f.fixTick);
+}
+
 // A new fix: the last trusted one, unless it jumped (anywhere, not only before a tunnel: HU 2026-11-24, the leap to
 // Novokosino) - then only when the far fixes have agreed with each other for kFixTrustMs (FixTrust).
 static void FixCheck(const GpsState& f)
@@ -486,20 +510,31 @@ static void FixCheck(const GpsState& f)
     if (!f.valid || f.fixTick == s_seen)
         return;
     s_seen = f.fixTick;
-    if (s_good.valid && !FixTrust(&s_track, s_good.lon, s_good.lat, s_good.speedKmh, s_good.fixTick, f.lon, f.lat,
-                                  f.speedKmh, f.fixTick)) {
+    if (s_good.valid && !FixTrusted(f)) {
         if (++s_jumps == 1 || s_jumps % 10 == 0)
             Log("gps: a fix too far from the last one (%d in a row) - not trusted", s_jumps);
         return;
     }
     if (s_jumps)
         Log("gps: trusted again after %d far fixes", s_jumps);
+    double carM;
+    if (s_good.valid && !s_jumps && CarWaySince(s_car, s_goodCar, &carM))
+        CarScaleAdd(&s_scale, FixDist(s_good.lon, s_good.lat, f.lon, f.lat), carM);
     s_good = f;
+    s_goodCar = s_car;
     s_jumps = 0;
 }
 
 static void DeadStart(const double* ll, int np, const RouteInfo& ri)   // from the last trusted fix's point on the line
 {
+    double way;
+    if (CarSince(&way)) {   // the car's own way: on along all the route's line (no tunnel needed)
+        s_deadSeg = RouteCut(ll, np, ri.seg - 10, ri.seg + 200, s_good.lon, s_good.lat, 50, s_deadAt);
+        s_deadSerial = ri.serial;
+        s_deadCap = s_deadMax = ri.leftM - kDeadEndM;
+        s_deadTried = -1;
+        return;
+    }
     if (s_deadNone == s_good.fixTick && s_deadSerial == ri.serial) {   // (looked already: no tunnel)
         s_deadSeg = -1;
         return;
@@ -537,7 +572,9 @@ static void DeadExtend(const double* ll, int np)
 static void DeadPlace(GpsState* f, const double* ll, int np)   // the guess now: on at the last speed, held at the limit
 {
     DWORD ms = GetTickCount() - s_good.fixTick;
-    double m = s_good.speedKmh / 3.6 * (ms < kDeadMs ? ms : kDeadMs) / 1000, out[3];
+    double way, out[3];
+    bool car = CarSince(&way);
+    double m = car ? way : s_good.speedKmh / 3.6 * (ms < kDeadMs ? ms : kDeadMs) / 1000;
     if (m >= s_deadMax)
         DeadExtend(ll, np);
     RouteAhead(ll, np, s_deadSeg, s_deadAt, m < s_deadMax ? m : s_deadMax, out);
@@ -545,7 +582,7 @@ static void DeadPlace(GpsState* f, const double* ll, int np)   // the guess now:
     f->lon = out[0];
     f->lat = out[1];
     f->course = out[2];
-    f->speedKmh = ms < kDeadMs && m < s_deadMax ? s_good.speedKmh : 0;   // (at the limit: it waits)
+    f->speedKmh = m >= s_deadMax ? 0 : car ? s_car.kmh : ms < kDeadMs ? s_good.speedKmh : 0;   // (at the limit: it waits)
     f->fixTick = GetTickCount();
 }
 
@@ -555,7 +592,8 @@ static bool DeadAt(GpsState* f, bool start)   // the car's guess on the route's 
     int np = RoutePoints(&ll);
     RouteInfo ri;
     RouteGet(&ri);
-    if (!np || !s_good.valid || s_good.speedKmh <= kDeadMinKmh)
+    double way;
+    if (!np || !s_good.valid || (!CarSince(&way) && s_good.speedKmh <= kDeadMinKmh))
         return false;
     if (start || ri.serial != s_deadSerial)
         DeadStart(ll, np, ri);
@@ -586,6 +624,7 @@ static void DeadReckon(GpsState* f)   // the fix as it came -> as used
 static void GpsTake()
 {
     GpsGet(&s_fix);
+    CarWayFeed(&s_car, s_fix.carSpeed, s_fix.carTick, GetTickCount());
     DeadReckon(&s_fix);
     s_raw = s_fix;
     if (s_fix.valid && !RouteMagnet(&s_fix.lon, &s_fix.lat, s_fix.speedKmh, &s_fix.course))

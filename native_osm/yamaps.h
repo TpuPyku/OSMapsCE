@@ -445,12 +445,32 @@ int  RouteCut(const double* ll, int np, int from, int to, double lon, double lat
 int  RouteAhead(const double* ll, int np, int seg, const double* at, double m, double* out);
 bool FixJumps(double lon0, double lat0, double kmh0, DWORD ms, double lon, double lat, double kmh);   // too far for the speed
 double UrbanDelayS(double distM, double durS);   // the traffic lights' time over a route step's free-flow time
-struct FixTrack { bool on; double lon, lat, kmh; DWORD tick, since; };   // far fixes in a row agreeing with each other
+struct FixTrack { bool on; double lon, lat, kmh; DWORD tick, since; double carM0, path; };   // far fixes in a row agreeing with each other
 enum { kFixTrustMs = 15000 };
 // A new fix (tick ms) against the last trusted one (g*): trusted if near it, or if the far fixes have agreed for
 // kFixTrustMs (the car is there); a far fix leaping from the previous far one starts that over.
 bool FixTrust(FixTrack* t, double gLon, double gLat, double gKmh, DWORD gTick, double lon, double lat, double kmh,
               DWORD tick);
+// The car's own way (the user 2026-12-10, after Yandex Compass's article): the CAN module's speed ("@,<km/h>", vgps
+// carSpeed at carTick) added up, fed each second; a gap in it (none fresh for kCarFreshMs, or not fed so long) starts a
+// new way (gen) - the metres across a gap are not known.
+struct CarWay { bool on; int gen, kmh; double m; DWORD tick; };
+enum { kCarFreshMs = 3000, kCarScaleM = 1000, kCarTrustM = 3000, kCarBackM = 200 };
+void CarWayFeed(CarWay* w, int kmh, DWORD kmhTick, DWORD now);
+bool CarWaySince(const CarWay& now, const CarWay& then, double* m);   // the metres from then to now; false: not known
+// GPS's metres per the car's (speedometers show 5-10 % more): steps of 5..100 m of the car's between trusted fixes,
+// summed to kCarScaleM; a sum off by more than 15 % thrown away; eased in (0.3)
+struct CarScale { double k, gpsM, carM; };
+void   CarScaleAdd(CarScale* s, double gpsM, double carM);
+double CarScaleK(const CarScale* s);   // 1 till the first
+// A new fix against the last trusted one, the car's way since it known (wayM, carM - the way's own count): near when
+// within the way the car could have gone (1.15 x wayM + 50 m) - GPS jammed or spoofed, a leap of kilometres while
+// driving is not trusted till it comes back: within the way again and going with the car (its path within 15 % and
+// 50 m of the car's way) for kCarBackM - a spoofed place standing still never is, though the way grows past it. A far track is trusted only when its path has gone the car's way
+// (within 15 % and 50 m) for kCarTrustM (the last trusted one was wrong); a spoofed place standing or going
+// elsewhere never is.
+double FixDist(double lon0, double lat0, double lon, double lat);   // metres
+bool FixTrustCar(FixTrack* t, double gLon, double gLat, double wayM, double lon, double lat, double carM);
 // How far the route ahead of at runs by places inside() says yes to (a tunnel): sampled every stepM; none within
 // startM: -1; else the last such sample (past it gapM with none ends it; maxM at most; the route's end)
 double RouteStretch(const double* ll, int np, int seg, const double* at, double startM, double maxM, double stepM,

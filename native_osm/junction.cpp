@@ -232,6 +232,77 @@ bool FixJumps(double lon0, double lat0, double kmh0, DWORD ms, double lon, doubl
     return Dist(a, b) > v / 3.6 * ms / 1000 * 1.5 + 30;
 }
 
+void CarWayFeed(CarWay* w, int kmh, DWORD kmhTick, DWORD now)
+{
+    if (!kmhTick || now - kmhTick > kCarFreshMs) {
+        w->on = false;
+        return;
+    }
+    if (w->on && now - w->tick <= kCarFreshMs)
+        w->m += (w->kmh + kmh) / 2.0 / 3.6 * (now - w->tick) / 1000;
+    else
+        w->gen++;
+    w->on = true;
+    w->kmh = kmh;
+    w->tick = now;
+}
+
+bool CarWaySince(const CarWay& now, const CarWay& then, double* m)
+{
+    *m = now.m - then.m;
+    return now.on && then.on && now.gen == then.gen;
+}
+
+void CarScaleAdd(CarScale* s, double gpsM, double carM)
+{
+    if (carM < 5 || carM > 100)
+        return;
+    s->gpsM += gpsM;
+    s->carM += carM;
+    if (s->carM < kCarScaleM)
+        return;
+    double r = s->gpsM / s->carM;
+    if (fabs(r - 1) <= 0.15 + 1e-9)
+        s->k = 0.7 * CarScaleK(s) + 0.3 * r;
+    s->gpsM = s->carM = 0;
+}
+
+double CarScaleK(const CarScale* s)
+{
+    return s->k > 0 ? s->k : 1;
+}
+
+double FixDist(double lon0, double lat0, double lon, double lat)
+{
+    double a[2] = { lon0, lat0 }, b[2] = { lon, lat };
+    return Dist(a, b);
+}
+
+static bool CarNear(double wayM, double m)   // m within the car's wayM: 15 % more and 50 m of noise
+{
+    return fabs(m - wayM) <= wayM * 0.15 + 50;
+}
+
+bool FixTrustCar(FixTrack* t, double gLon, double gLat, double wayM, double lon, double lat, double carM)
+{
+    double g[2] = { gLon, gLat }, p[2] = { lon, lat }, was[2] = { t->lon, t->lat };
+    bool back = Dist(g, p) <= wayM * 1.15 + 50;
+    if (back && !t->on)
+        return true;
+    t->path += t->on ? Dist(was, p) : 0;
+    if (!t->on || !CarNear(carM - t->carM0, t->path)) {   // a new far track
+        t->on = true;
+        t->carM0 = carM;
+        t->path = 0;
+    }
+    t->lon = lon;
+    t->lat = lat;
+    if (carM - t->carM0 < (back ? kCarBackM : kCarTrustM))
+        return false;
+    t->on = false;
+    return true;
+}
+
 // The city's traffic lights (the user 2026-11-24: Balashikha, Koltsevaya 5 -> Moscow, Egerskaya 4, 13.5 km: the
 // server's "16 min", really 25 at least - about 20 lights at 25-30 s each). OSRM's and the graph's free-flow times
 // barely count them: a step slower than 65 km/h on them (a city street) gets 40 s a km more.

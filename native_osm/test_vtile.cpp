@@ -1810,9 +1810,128 @@ static void TestRgb565To32()
     Check(d[0] == 0xADAA52, "565 -> 32: the channels not mixed");
 }
 
+// The car's own way (the user 2026-12-10, after Yandex Compass's article: "on the full CAN - the exact distance; GPS
+// jammed or spoofed - a leap of kilometres while driving is not trusted till it comes back")
+static void TestCarWay()
+{
+    CarWay w;
+    memset(&w, 0, sizeof(w));
+    CarWayFeed(&w, 36, 0, 1000);
+    Check(!w.on, "car way: no speed ever - off");
+    CarWayFeed(&w, 36, 1000, 1000);
+    Check(w.on && w.gen == 1 && w.m == 0, "car way: the first speed - on, a new way at 0");
+    CarWayFeed(&w, 36, 2000, 2000);
+    Check(fabs(w.m - 10) < 1e-9, "car way: 36 km/h for a second - 10 m");
+    CarWayFeed(&w, 72, 3000, 3000);
+    Check(fabs(w.m - 25) < 1e-9, "car way: 36 -> 72 km/h - their mean, 15 m");
+    CarWay then = w;
+    CarWayFeed(&w, 72, 3000, 6000);
+    Check(w.on && fabs(w.m - 85) < 1e-9, "car way: the speed 3000 ms old - still fresh");
+    double m = 0;
+    Check(CarWaySince(w, then, &m) && fabs(m - 60) < 1e-9, "car way since: the metres between");
+    CarWayFeed(&w, 72, 3000, 6001);
+    Check(!w.on && !CarWaySince(w, then, &m), "car way: the speed older than kCarFreshMs - off, none since");
+    CarWayFeed(&w, 72, 7000, 7000);
+    Check(w.on && w.gen == 2 && fabs(w.m - 85) < 1e-9, "car way: fresh again - a new way, the metres kept");
+    Check(!CarWaySince(w, then, &m), "car way since: across a gap - not known");
+    then = w;
+    CarWayFeed(&w, 72, 11001, 11001);
+    Check(w.on && w.gen == 3 && fabs(w.m - 85) < 1e-9, "car way: not fed for more than kCarFreshMs - a new way");
+    CarWay off;
+    memset(&off, 0, sizeof(off));
+    Check(!CarWaySince(off, off, &m), "car way since: never on - not known");
+
+    // the car's metres against GPS's (the article's comments: speedometers show 5-10 % more on purpose; tyres too)
+    CarScale sc;
+    memset(&sc, 0, sizeof(sc));
+    Check(CarScaleK(&sc) == 1, "car scale: none yet - 1");
+    for (int i = 0; i < 99; i++)
+        CarScaleAdd(&sc, 9.5, 10);
+    Check(CarScaleK(&sc) == 1, "car scale: under kCarScaleM of the car's - not yet");
+    CarScaleAdd(&sc, 9.5, 10);
+    Check(fabs(CarScaleK(&sc) - (0.7 + 0.3 * 0.95)) < 1e-9, "car scale: 1000 m - GPS's share, eased");
+    double k = CarScaleK(&sc);
+    CarScaleAdd(&sc, 40, 4.9);
+    CarScaleAdd(&sc, 2000, 100.1);
+    for (int i = 0; i < 10; i++)
+        CarScaleAdd(&sc, 130, 100);
+    Check(CarScaleK(&sc) == k, "car scale: steps under 5 m or over 100 m not taken; GPS 30 % more - thrown away");
+    for (int i = 0; i < 10; i++)
+        CarScaleAdd(&sc, 105, 100);
+    Check(fabs(CarScaleK(&sc) - (0.7 * k + 0.3 * 1.05)) < 1e-9, "car scale: after a thrown stretch - counted anew");
+    memset(&sc, 0, sizeof(sc));
+    for (int i = 0; i < 10; i++)
+        CarScaleAdd(&sc, 115, 100);
+    Check(CarScaleK(&sc) > 1, "car scale: 15 % more - still taken");
+    memset(&sc, 0, sizeof(sc));
+    for (int i = 0; i < 10; i++)
+        CarScaleAdd(&sc, 85, 100);
+    Check(CarScaleK(&sc) < 1, "car scale: 15 % less - still taken");
+    memset(&sc, 0, sizeof(sc));
+    for (int i = 0; i < 200; i++)
+        CarScaleAdd(&sc, 5.25, 5);
+    Check(fabs(CarScaleK(&sc) - (0.7 + 0.3 * 1.05)) < 1e-9, "car scale: steps of 5 m taken");
+
+    // the fix against the way the car could have gone since the last trusted one: kCarSlack x it + kCarNoiseM
+    FixTrack t;
+    memset(&t, 0, sizeof(t));
+    const double M = 1 / 110540.0;
+    double c = 0;
+    Check(FixTrustCar(&t, 37.0, 55.0, 100, 37.0, 55.0 + 164.9 * M, 0), "fix trust car: within the car's way - trusted");
+    Check(!FixTrustCar(&t, 37.0, 55.0, 100, 37.0, 55.0 + 165.1 * M, 0), "fix trust car: past it - not");
+    Check(!FixTrustCar(&t, 37.0, 55.0, 0, 37.0, 55.0 + 51 * M, 0), "fix trust car: standing - 50 m of noise");
+    // spoofed: a place 7 km off standing still while the car drives 10 m a second - never, however long
+    memset(&t, 0, sizeof(t));
+    bool any = false;
+    for (int s = 1; s <= 1200; s++)
+        any = FixTrustCar(&t, 37.0, 55.0, 10.0 * s, 37.0, 55.0 + 7000 * M, 10.0 * s) || any;
+    Check(!any, "fix trust car: a standing far place while driving - never trusted (though within the way at last)");
+    // back: within the way and going with the car for kCarBackM
+    any = false;
+    for (c = 0; c < kCarBackM; c += 10)
+        any = FixTrustCar(&t, 37.0, 55.0, 12010 + c, 37.0, 55.0 + (9000 + c) * M, 12010 + c) || any;
+    Check(!any, "fix trust car: back within the way - not before kCarBackM going with the car");
+    Check(FixTrustCar(&t, 37.0, 55.0, 12010 + c, 37.0, 55.0 + (9000 + c) * M, 12010 + c), "fix trust car: back - trusted");
+    Check(!t.on, "fix trust car: back - the far track over");
+    Check(FixTrustCar(&t, 37.0, 55.0, 0, 37.0, 55.0, 0), "fix trust car: then near - at once again");
+    // the far fixes going the car's way (the last trusted one wrong): trusted after kCarTrustM of it, not before
+    memset(&t, 0, sizeof(t));
+    any = false;
+    for (c = 0; c < kCarTrustM; c += 10)
+        any = FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + (20000 + c) * M, 1000 + c) || any;
+    Check(!any, "fix trust car: a far track going the car's way - not before kCarTrustM");
+    Check(FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + (20000 + c) * M, 1000 + c), "fix trust car: at kCarTrustM - trusted");
+    // a far track leaping: starts over
+    memset(&t, 0, sizeof(t));
+    for (c = 0; c < kCarTrustM - 100; c += 10)
+        FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + (20000 + c) * M, 1000 + c);
+    FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + 30000 * M, 1000 + c);
+    any = false;
+    for (c += 10; c < 2 * kCarTrustM - 200; c += 10)
+        any = FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + (30000 + c) * M, 1000 + c) || any;
+    Check(!any, "fix trust car: a leap in the far track - its kCarTrustM from there");
+    // the far track's path within kCarSlack of the car's way and kCarNoiseM
+    memset(&t, 0, sizeof(t));
+    FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + 20000 * M, 0);
+    FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + 21199 * M, 1000);
+    Check(t.path > 1100, "fix trust car: 1199 m for the car's 1000 - kept");
+    FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + 22400 * M, 2000);
+    Check(t.path == 0, "fix trust car: 2400 m for the car's 2000 - over 15 % and 50 m, started over");
+    const double Mm = M * 1000 / FixDist(37.0, 55.0, 37.0, 55.0 + 1000 * M);   // (exact metres north)
+    memset(&t, 0, sizeof(t));
+    FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + 20000 * Mm, 0);
+    FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + 21199.9 * Mm, 1000);
+    Check(t.path > 1100, "fix trust car: 199.9 m over the car's 1000 - kept (150 + 50)");
+    FixTrustCar(&t, 37.0, 55.0, 50, 37.0, 55.0 + 22350.5 * Mm, 2000);
+    Check(t.path == 0, "fix trust car: 350.5 m over the car's 2000 - started over (300 + 50)");
+    Check(fabs(FixDist(37.0, 55.0, 37.0, 55.0 + 1000 * M) - 1000) < 5, "fix dist: 1 km north");
+    Check(kCarTrustM == 3000 && kCarBackM == 200 && kCarFreshMs == 3000 && kCarScaleM == 1000, "car way: the limits");
+}
+
 int main()
 {
     TestRgb565To32();
+    TestCarWay();
     TestMagnet();
     VTileInit();
     TiltChecks();
