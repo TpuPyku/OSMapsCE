@@ -101,7 +101,7 @@ other programs.
 
 ### What a downloaded region gives
 
-- the region's vector map (the "Вектор" (Vector) map type, [section 10](#map));
+- the region's vector map (the "Оффлайн" (Offline) map type, [section 10](#map));
 - address and place search;
 - routes, including avoiding toll roads;
 - layers: speed cameras, traffic lights, speed bumps, road dangers, car parks, Moscow's paid street parking;
@@ -542,8 +542,8 @@ that open from the bottom close with the "ГОТОВО" (Done) button or with a 
 
 Under the row's name is the map type. The "КАРТЫ" (Maps) button opens the "Карта" (Map) screen:
 
-- **Вид** (Type): "Растр" (Raster: OSM tiles) or "Вектор" (Vector: OpenFreeMap and downloaded regions). After
-  installation it is "Растр".
+- **Вид** (Type): "Онлайн" (Online: OSM tiles) or "Оффлайн" (Offline: OpenFreeMap and downloaded regions). After
+  installation it is "Онлайн".
 - **Детализация** (Detail): for the vector map, "Авто" (Auto), "Полная" (Full), "Средняя" (Medium), "Быстрая" (Fast).
   Less detail draws faster. "Авто" chooses by the device's speed; the line under the row shows the current choice.
 - **Пробки** (Traffic): "Везде" (Everywhere: on the map and on the route line) or "Маршрут" (Route: only on the route
