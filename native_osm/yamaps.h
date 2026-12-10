@@ -41,6 +41,7 @@ struct Config {
     int     layerSignals;   // traffic lights on the map
     int     layerBumps;     // speed bumps on the map, and the warning on the way
     int     layerDangers;   // ... the dangers (danger.lay): DANGERS_OFF, DANGERS_MAIN, DANGERS_ALL (layers.h)
+    int     layerCams;      // speed cameras on the map (cams.lay; the user 2026-11-28)
     int     follow;         // GPS mode: 0 off, 1 north-up, 2 heading-up
     int     night;          // dark map: lightness inverted, dimmed
     int     vector;         // the base map: 0 OSM raster tiles, 1 vector tiles (OpenFreeMap, vtile.cpp)
@@ -49,7 +50,7 @@ struct Config {
     int     voice;          // the voice prompts on the route (voice.cpp, say.cpp; users 2026-11-07)
     int     voiceVol;       // ... their volume: 1 quiet, 2 medium, 3 loud (voice.h VoiceGain; the user 2026-11-12)
     int     detail;         // the vector map's detail: 0 auto, 1 full, 2 medium, 3 fast (VTileSetDetail(detail - 1))
-    int     log;            // OSMapsCE.log kept (the user 2026-10-29: off by default)
+    int     log;            // the log kept (OSMapsCE_<boot>.log; the user 2026-10-29: off by default)
     int     tilt;           // the third person's view (its button: heading-up from z15; tilt.cpp, ring.cpp)
     int     trafficTtlMin;  // traffic image is considered fresh this long
     int     yandexLimit;    // requests per day per traffic provider
@@ -78,10 +79,14 @@ extern volatile int g_today;      // yyyymmdd from GPS (or a sane clock), 0 = un
 
 // util.cpp
 void PathInDir(wchar_t* out, const wchar_t* name);
+
+// readfile.cpp
 bool ReadWholeFile(const wchar_t* path, unsigned char** data, int* len);
+
+// util.cpp
 void LogInit();
-void LogEnable(bool on);   // the log opened / closed (Settings: "ЖУРНАЛ")
-bool LogFile(wchar_t* out);   // the open log's path (MAX_PATH); false: no log open
+void LogEnable(bool on);   // the log on / off (Settings: "ЖУРНАЛ")
+bool LogFile(wchar_t* out);   // the log's path now (MAX_PATH); false: no log
 void Log(const char* fmt, ...);
 void ConfigDefaults();
 bool ConfigLoad();
@@ -103,6 +108,7 @@ struct Image { HBITMAP bmp; int w, h; };
 unsigned short* ImageCreate(int w, int h, Image* out);   // 16bpp RGB565, bottom-up
 bool ImageFromMemory(const unsigned char* data, int len, Image* out);
 bool ImageFromFile(const wchar_t* path, Image* out);
+bool TileFromFile(const wchar_t* path, Image* out);   // a cache tile: deleted if broken
 void ImageFree(Image* im);
 // n RGB565 pixels to 0x00RRGGBB (each channel widened with its top bits: 31 -> 255, 0 -> 0) - the frame for a
 // 32-bit screen (sheet 29 p. 25-26: GDI's own conversion of the frame took 42 ms on the unit)
@@ -290,7 +296,8 @@ struct RouteInfo {
     bool           complex;     // the next maneuver a fork, a ramp, a roundabout, a merge (the junction card)
     int            shape;       // its point on the line (RoutePoints)
     int            man;         // its number on the route (the voice prompts: voice.h)
-    int            act;         // what it asks (VA_*)
+    int            act;         // what it asks (VA_*), thenAct - the one after it when close behind (voice.h kThenM)
+    int            thenAct;
     int            serial;      // the route's number: a new one for each answer of the router
     int            vias;        // the stops left on the way
     LaneSet        lanes;       // the lanes before the next maneuver (n 0: none known)
@@ -429,6 +436,7 @@ bool GlideAim(double lon, double lat, double tLon, double tLat, DWORD periodMs, 
 // The car on the route's line, for the eye only (the user 2026-11-03: it jumps about on a poor signal): the line's nearest
 // point around segment seg of pts[np] (lon, lat pairs) when the fix is near it and goes its way. "was": it was on the line.
 bool MagnetSnap(const double* pts, int np, int seg, double* lon, double* lat, double kmh, double* course, bool was);
+double MagnetReach(bool was, double kmh);   // the magnet's reach, m: to catch a road (was: to hold it)
 // The route (lon, lat pairs) behind the car cut off: of its segments from..to (clamped) the nearest to (lon, lat) within
 // maxM; cut: the car's point on it. -1: none that near
 int  RouteCut(const double* ll, int np, int from, int to, double lon, double lat, double maxM, double* cut);
@@ -436,6 +444,13 @@ int  RouteCut(const double* ll, int np, int from, int to, double lon, double lat
 // (degrees); its segment (past the end: the end), -1: no line
 int  RouteAhead(const double* ll, int np, int seg, const double* at, double m, double* out);
 bool FixJumps(double lon0, double lat0, double kmh0, DWORD ms, double lon, double lat, double kmh);   // too far for the speed
+double UrbanDelayS(double distM, double durS);   // the traffic lights' time over a route step's free-flow time
+struct FixTrack { bool on; double lon, lat, kmh; DWORD tick, since; };   // far fixes in a row agreeing with each other
+enum { kFixTrustMs = 15000 };
+// A new fix (tick ms) against the last trusted one (g*): trusted if near it, or if the far fixes have agreed for
+// kFixTrustMs (the car is there); a far fix leaping from the previous far one starts that over.
+bool FixTrust(FixTrack* t, double gLon, double gLat, double gKmh, DWORD gTick, double lon, double lat, double kmh,
+              DWORD tick);
 // How far the route ahead of at runs by places inside() says yes to (a tunnel): sampled every stepM; none within
 // startM: -1; else the last such sample (past it gapM with none ends it; maxM at most; the route's end)
 double RouteStretch(const double* ll, int np, int seg, const double* at, double startM, double maxM, double stepM,
@@ -478,4 +493,5 @@ bool        CacheRefine(CacheEntry* e);   // a draft drawn again in the chosen d
 // GPS: VestaCore (core/vgps.h) - the port shared with VestaHome through shared memory
 #include "vgps.h"
 #include "vlogdir.h"   // VestaCore: logs only on the SD card / USB disk
+#include "vlogfile.h"  // VestaCore: a log per boot (OSMapsCE_<boot>[_<date>].log)
 #include "vnight.h"    // VestaCore: the night mode shared with VestaHome

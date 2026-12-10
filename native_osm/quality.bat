@@ -5,7 +5,8 @@ rem   quality.bat offline [mutate]   offline.cpp, offsearch.cpp (+ offdata.cpp) 
 rem   quality.bat vtile [mutate]     vtile.cpp
 rem   quality.bat voice [mutate]     voice.cpp (the voice prompts)
 rem   quality.bat ui                 lanes.cpp, segpick.cpp (test_ui)
-rem   quality.bat                    all four
+rem   quality.bat track [mutate]     track.cpp (a trip's track)
+rem   quality.bat                    all five
 rem The tools: VestaHome\tools (the sibling repo). Needs: pip install lizard coverage;
 rem OpenCppCoverage (winget install OpenCppCoverage.OpenCppCoverage). Exit code: the findings.
 setlocal
@@ -16,6 +17,7 @@ set BAD=0
 if "%1"=="vtile" goto vtile
 if "%1"=="voice" goto voice
 if "%1"=="ui" goto ui
+if "%1"=="track" goto track
 
 :offline
 set CPP=fling.cpp zoomanim.cpp trafshade.cpp layers.cpp offline.cpp offsearch.cpp offdata.cpp vpack.cpp offmaps.cpp lang.cpp
@@ -95,4 +97,24 @@ echo === dryer: ui
 python %TOOLS%\dryer.py lanes.cpp segpick.cpp route.cpp
 set /a BAD=%BAD%+%errorlevel%
 call .\test_ui.bat build >nul
+if "%1"=="ui" exit /b %BAD%
+
+:track
+set COVER=1
+call .\test_track.bat >obj\test_track.log 2>&1 || (type obj\test_track.log & echo === the track tests fail & exit /b 1)
+set COVER=
+"%OCC%" --quiet --sources "%CD%\track.cpp" --export_type cobertura:obj\track\cov.xml -- obj\track\test_track.exe >nul
+echo === crapper: track
+python %TOOLS%\crapper.py --cobertura obj\track\cov.xml track.cpp
+set /a BAD=%BAD%+%errorlevel%
+echo === dryer: track
+python %TOOLS%\dryer.py track.cpp junction.cpp
+set /a BAD=%BAD%+%errorlevel%
+if "%2"=="mutate" (
+  echo === mutator: track
+  python %TOOLS%\mutator.py --build ".\test_track.bat build" --test "obj\track\test_track.exe" ^
+    --cobertura obj\track\cov.xml --max 120 track.cpp
+  set /a BAD=%BAD%+%errorlevel%
+)
+call .\test_track.bat build >nul
 exit /b %BAD%

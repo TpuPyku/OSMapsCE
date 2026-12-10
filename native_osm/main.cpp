@@ -10,10 +10,13 @@
 #include "lang.h"      // the interface's languages
 #include "startpt.h"   // where a route starts
 #include "recent.h"    // the recent addresses of "Куда едем?"
+#include "track.h"     // a trip's track (VestaTrip)
 #include "vnav.h"      // VestaCore: the next manoeuvre as VestaHome is told it, its sign
 #include "vfont.h"     // VestaCore: the fonts
 #include "vtouch.h"    // VestaCore: the finger on the resistive panel, filtered
-static const wchar_t* const kRelease = L"2.1";   // raise by hand: minor - significant changes, major - big releases
+#include "vtheme.h"    // VestaCore: the accents' table (kVAccents)
+#include "vkbd.h"      // VestaCore: the keyboard's keys (one for every program; its long press: the others)
+static const wchar_t* const kRelease = L"2.3";   // raise by hand: minor - significant changes, major - big releases
 
 // ---------------------------------------------------------------- UI layout
 // 800x480 in the VestaHome style (mockup VestaHome/skin/maps-skin-v2.pdf): the map over the whole screen, a
@@ -85,7 +88,7 @@ static COLORREF       kOrange  = RGB(0xff, 0x6b, 0x1a);
 static const COLORREF kHair    = RGB(64, 68, 77);         // night: a card's 1 px edge over the dark map
 
 enum { TIMER_TICK = 1, TIMER_USER = 2, TIMER_DOCK = 3, TIMER_LONG = 4, TIMER_DISK = 5, TIMER_GLIDE = 6, TIMER_FLING = 7, TIMER_ZOOM = 8,
-       TIMER_TILT = 10, TIMER_REST = 11, kTiltFrameMs = 60 };   // (9: say.cpp's TIMER_VOICE)
+       TIMER_TILT = 10, TIMER_REST = 11, TIMER_KBHOLD = 12, kTiltFrameMs = 60 };   // (9: say.cpp's TIMER_VOICE)
 static const UINT kUserDelayMs = 900;    // wait for the user to stop pressing buttons
 
 // GPS button modes (g_cfg.follow)
@@ -236,7 +239,7 @@ static bool       s_search;
 static bool       s_showHits;       // the places found instead of the keyboard
 // The query and its cursor - VestaHome's keyboard (VestaCore vkeys; the user 2026-10-29: a cursor to move): its
 // keys, the cursor put and dragged by the finger on the field, the text scrolled to keep the cursor in sight.
-static VKeys      s_kb;
+static VKbd       s_vkb;   // the search's keyboard (VestaCore vkbd, its text s_vkb.k; ids as K_*: letters row * 16 + col)
 static int        s_kbPressed = -1;
 enum { kQueryCap = 120 };   // (SearchStart: 256 bytes of UTF-8 - 120 Russian letters fit)
 enum { K_SHIFT = 100, K_LANG, K_SPACE, K_BS, K_FIND, K_BACK, K_FIELD, K_PANEL, K_HIT = 200 };
@@ -250,7 +253,9 @@ enum { kKbY = 66, kKbRowH = 81 };
 enum { P_BACK = 1, P_ROW = 10, P_DEL = 20, P_ADDVIA = 30, P_GO, P_CH_GPS = 40, P_CH_SEARCH, P_CH_FAV, P_CH_MAP,
        P_CH_CANCEL, P_PICK_CANCEL = 50, M_VIA = 60, M_NEW, M_FAV, M_CARD, M_STOP_OUT, M_STOP_UP, M_STOP_CANCEL, M_RESUME_GO,
        M_RESUME_NO, M_RESUME_BOX, P_TRIP_X = 80,
-       P_TRIP, F_GO = 90, F_EDIT, F_CANCEL, F_VIA, E_ICON = 100, E_NAME = E_ICON + VFAV_ICONS, E_DEL, E_DONE, E_BOX, W_FIELD = 120, W_FAV, W_REC, W_BOX = W_REC + kRecentMax };
+       P_TRIP, P_TRACK_X, P_TRACK, F_GO = 90, F_EDIT, F_CANCEL, F_VIA, E_ICON = 100, E_NAME = E_ICON + VFAV_ICONS, E_DEL, E_DONE, E_BOX, W_FIELD = 120, W_FAV, W_REC, W_BOX = W_REC + kRecentMax,
+       L_ROW = 160, L_BOX = L_ROW + LYR_COUNT };   // the layers' window: a row a layer, the window itself
+static bool       s_layersOn;          // the layers' window open
 static bool       s_plan;
 static int        s_planChoose = -1;   // the slot whose choices are open
 static int        s_planPressed = -1;
@@ -277,6 +282,15 @@ static bool       s_favOn[VFAV_MAX];
 static double     s_toLon, s_toLat;    // a route asked for from outside (VestaHome's widget), till a fix or 15 s
 static wchar_t    s_toName[80];
 static DWORD      s_toTick;            // 0: none asked
+// A trip's track (VestaTrip's "track" command, track.h: "where I drove"): its line over the map, its name on a card with
+// an "x"; the view fitted to it, not following the car, the view before it back when it closes
+static double*    s_trk;               // lon, lat pairs (kTrackMax), only while one is shown
+static int        s_trkN;
+static wchar_t    s_trkName[80];
+static DWORD      s_trkNoteTick;       // "no such trip" shown since (0: none)
+enum { kTrackNoteMs = 4000 };
+static double     s_trkLon, s_trkLat;  // the view before it
+static int        s_trkZ, s_trkFollow;
 // The route on when OSMapsCE closed (the user 2026-11-14: or the power went; route.cpp RouteKept): asked at the start;
 // "Да" - its plan again from the car once it has a fix (or after 15 s: RouteAsked)
 static bool       s_resume;
@@ -411,13 +425,13 @@ static double ViewAngle()
 // North-up: the car is in the center. Heading-up: the car is near the bottom edge,
 // the view center is ahead of it along the course.
 // The magnet with no route (the user 2026-11-11; off the route's line too): the fix onto the road of the region's
-// graph it is on - as MagnetSnap: 30 m to catch, 40 to leave, its way within 60 degrees above 10 km/h (slower: any road)
+// graph it is on - as MagnetSnap: within MagnetReach, its way within 60 degrees above 10 km/h (slower: any road)
 static void RoadMagnet(GpsState* f)
 {
     static bool was;
     int lat = (int)(f->lat * 1e6), lon = (int)(f->lon * 1e6);
     double c = f->course;
-    int r = OfflineSnapFix(&lat, &lon, &c, was ? 40 : 30, f->speedKmh > 10 ? 60 : -1);
+    int r = OfflineSnapFix(&lat, &lon, &c, MagnetReach(was, f->speedKmh), f->speedKmh > 10 ? 60 : -1);
     if (r < 0)   // (the graph busy with a route: as it came)
         return;
     was = r == 1;
@@ -437,10 +451,10 @@ static void RoadMagnet(GpsState* f)
 // there), not into the route's last kDeadEndM (no "arrived" by a guess). The mark grey meanwhile; a trusted fix - as before.
 static const DWORD  kLostMs = 2500, kDeadMs = 180000;
 static const double kDeadM = 5000, kDeadMinKmh = 10, kDeadEndM = 100;
-enum { kJumpsMax = 3 };              // fixes not trusted in a row at most (the next one is: the car is there)
 static GpsState s_good;              // the last fix trusted
 static DWORD    s_seen;              // the last fix looked at (its tick)
-static int      s_jumps;
+static int      s_jumps;             // fixes not trusted in a row
+static FixTrack s_track;             // the far ones agreeing with each other (junction.cpp FixTrust)
 static bool     s_dead;              // the car shown is led along the route's line
 static int      s_deadSerial, s_deadSeg;   // the route and the segment it is led from, its point there
 static double   s_deadAt[2], s_deadMax;
@@ -465,28 +479,21 @@ static double TunnelAhead(const double* ll, int np, const RouteInfo& ri, int* se
     return *seg < 0 ? -1 : RouteStretch(ll, np, *seg, at, kTunnelAheadM, kDeadM, 25, 100, TunnelAt, NULL);
 }
 
-static bool TunnelClose()   // a route on, a tunnel ahead of the last trusted fix
-{
-    const double* ll;
-    int np = RoutePoints(&ll), seg;
-    RouteInfo ri;
-    RouteGet(&ri);
-    double at[2];
-    return np && s_good.valid && TunnelAhead(ll, np, ri, &seg, at) >= 0;
-}
-
-static void FixCheck(const GpsState& f)   // a new fix: the last trusted one, unless it jumped before a tunnel
+// A new fix: the last trusted one, unless it jumped (anywhere, not only before a tunnel: HU 2026-11-24, the leap to
+// Novokosino) - then only when the far fixes have agreed with each other for kFixTrustMs (FixTrust).
+static void FixCheck(const GpsState& f)
 {
     if (!f.valid || f.fixTick == s_seen)
         return;
     s_seen = f.fixTick;
-    bool jump = s_good.valid && FixJumps(s_good.lon, s_good.lat, s_good.speedKmh, f.fixTick - s_good.fixTick, f.lon, f.lat,
-                                         f.speedKmh) && TunnelClose();
-    s_jumps = jump ? s_jumps + 1 : 0;
-    if (jump && s_jumps <= kJumpsMax) {
-        Log("gps: a fix too far from the last one (%d in a row) - not trusted", s_jumps);
+    if (s_good.valid && !FixTrust(&s_track, s_good.lon, s_good.lat, s_good.speedKmh, s_good.fixTick, f.lon, f.lat,
+                                  f.speedKmh, f.fixTick)) {
+        if (++s_jumps == 1 || s_jumps % 10 == 0)
+            Log("gps: a fix too far from the last one (%d in a row) - not trusted", s_jumps);
         return;
     }
+    if (s_jumps)
+        Log("gps: trusted again after %d far fixes", s_jumps);
     s_good = f;
     s_jumps = 0;
 }
@@ -567,13 +574,12 @@ static void DeadReckon(GpsState* f)   // the fix as it came -> as used
 {
     FixCheck(*f);
     bool lost = FixLost(*f), was = s_dead;
-    const double* ll;
     s_dead = lost && DeadAt(f, !was);
     if (s_dead != was)
         Log(s_dead ? "gps: lost on the route - led on along it at %d km/h" : "gps: the fix again (%d km/h)",
             (int)s_good.speedKmh);
-    if (lost && !s_dead && f->valid && f->fixTick != s_good.fixTick && RoutePoints(&ll))
-        f->valid = 0;   // not trusted, on a route: not used (no "off the route" by it)
+    if (lost && !s_dead && f->valid && f->fixTick != s_good.fixTick)
+        f->valid = 0;   // not trusted: not used (no "off the route", no mark leaping across the city by it)
 }
 
 // The GPS's state taken (the fix's message, the second's tick): a new fix - the turn eased from the course shown
@@ -593,7 +599,7 @@ static void GpsTake()
 
 static void FixToRoute()   // a fix (or the car led on: each second): the route's progress, its prompts
 {
-    if (RouteAlts() >= 2 && s_gps.speedKmh > 15)
+    if (RouteAlts() && s_gps.speedKmh > 15)
         RouteAltsDone();   // driving: the route chosen is the one on
     RouteGps(s_raw.lon, s_raw.lat, s_raw.speedKmh, s_raw.course);
     SayTick((int)s_raw.speedKmh);
@@ -697,7 +703,8 @@ static DWORD FrameSig()
     int v[] = { (int)x, (int)y, (int)cx, (int)cy, g_cfg.z, (int)s_heading, s_gps.valid, s_gps.sats,
                 (int)(s_gps.speedKmh + 0.5), s_gps.status, s_gps.lines > 0, s_gpsRunning, s_limitHit,
                 s_lastErr && GetTickCount() - s_lastErrTick < 60000, s_inflight, (int)(GetTickCount() / 60000),
-                t.wMinute, g_cfg.night, s_settings, (int)RouteSig(), s_search, SearchState(), s_plan, s_pickSlot, s_lpMenu, s_lpStop };
+                t.wMinute, g_cfg.night, s_settings, (int)RouteSig(), s_search, SearchState(), s_plan, s_pickSlot, s_lpMenu, s_lpStop,
+                s_trkN, s_trkNoteTick && GetTickCount() - s_trkNoteTick < kTrackNoteMs };
     DWORD h = 2166136261u;   // FNV-1a over them
     for (int i = 0; i < (int)(sizeof(v) / sizeof(v[0])); i++)
         h = (h ^ (DWORD)v[i]) * 16777619u;
@@ -1061,7 +1068,7 @@ static bool TrafficWanted()   // the traffic asked for: shown on the map, or a r
 {
     RouteInfo ri;
     RouteGet(&ri);
-    return g_cfg.traffic && (!g_cfg.trafficRoute || ri.state != ROUTE_NONE || RouteAlts() >= 2);
+    return g_cfg.traffic && (!g_cfg.trafficRoute || ri.state != ROUTE_NONE || RouteAlts());
 }
 
 static void Ensure(int mode)
@@ -1668,7 +1675,11 @@ static void OnButton(int b)
         NightShare(g_cfg.night != 0);   // VestaHome follows (VestaCore vnight)
         return;
     case B_EXIT:   DestroyWindow(s_wnd); return;
-    case B_TRF:    OverlayNext(&g_cfg.traffic, &g_cfg.parking); break;
+    case B_TRF:   // the layers' window (the user 2026-11-28)
+        s_layersOn = !s_layersOn;
+        s_dockShown = false;
+        InvalidateRect(s_wnd, NULL, FALSE);
+        return;
     case B_TSRC:   g_cfg.trafficSrc = (g_cfg.trafficSrc + 1) % TRF_COUNT; s_limitHit = false; break;
     case B_GPS:    NextFollowMode(); break;
     case B_LEFT:   PanBy(-g_cfg.mapW / 3.0, 0); break;
@@ -1873,13 +1884,10 @@ static void AccentSet(COLORREF c)
         InvalidateRect(s_wnd, NULL, FALSE);
 }
 
-// Without VestaHome running: its setting (a Lada Vesta paint code, VestaHome's kAccents) in its ini next to us
+// Without VestaHome running: its setting (a Lada Vesta paint code, VestaCore vtheme's table) in its ini next to us
 // (\SDMMC\OSMapsCE and \SDMMC\VestaHome; the PC: the repos side by side).
 static void AccentFromIni()
 {
-    static const struct { int code; COLORREF c; } kAcc[] = { { 130, RGB(0xff, 0x6b, 0x1a) }, { 195, RGB(0xdc, 0x3c, 0x3c) },
-        { 247, RGB(0xc3, 0xb8, 0x9c) }, { 372, RGB(0x72, 0xc0, 0x59) }, { 476, RGB(0x4f, 0x7a, 0xca) },
-        { 619, RGB(0xab, 0xba, 0xd8) }, { 691, RGB(0xee, 0xee, 0xee) } };
     // VestaHome on \ResidentFlash (since 2026-10-27), or an older install beside us on \SDMMC; the PC: the repos
     static const wchar_t* kIni[3] = { L"\\ResidentFlash\\VestaHome\\VestaHome.ini", L"..\\VestaHome\\VestaHome.ini",
                                       L"..\\..\\VestaHome\\VestaHome\\VestaHome\\VestaHome.ini" };
@@ -1903,12 +1911,8 @@ static void AccentFromIni()
             return;
         }
         buf[len] = 0;
-        const char* k = strstr(buf, "\nscreen.accent=");
-        int code = k ? atoi(k + 15) : 130;
+        kOrange = VThemeAccentColor(VThemeAccentCode(buf));   // (before the signs are loaded)
         free(buf);
-        for (int i = 0; i < (int)(sizeof(kAcc) / sizeof(kAcc[0])); i++)
-            if (kAcc[i].code == code)
-                kOrange = kAcc[i].c;   // (before the signs are loaded)
         return;
     }
 }
@@ -2731,8 +2735,9 @@ static COLORREF TrafficAt(double lon, double lat, double nx, double ny)
 }
 
 // ---- the alternatives: each one's time "from - to" by the traffic on it (an estimate, the user's wish
-// 2026-10-26: the choice stays the driver's). A segment's share of the server's time, times a factor of its colour:
-// free 1, slow 1.5..2.5, jam 2.5..5, standing 4..10; no traffic seen there - 1 (and the share seen is told).
+// 2026-10-26: the choice stays the driver's). A segment's share of the route's time, times a factor of its colour:
+// free 1, slow 1.8..2.5, jam 3..5.5, standing 5..10; no traffic seen there - 1..1.2 (and the share seen is told).
+// (The user 2026-11-24: "with traffic 35 min", really 45-50 - stronger, as the base time got the traffic lights.)
 static void Tile(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int radius);
 static void FmtDist(wchar_t* s, int cap, int m);
 static void RouteMarker(HDC dc, int x, int y, COLORREF fill, const wchar_t* t);
@@ -2765,21 +2770,23 @@ static void EstimateLine(const double* ll, int np, double timeS, AltEst& e)
     double mn = 0, mx = 0, seen = 0, jam = 0;
     for (int i = 1; i < np && total > 0; i++) {
         double dx = (ll[i * 2] - ll[i * 2 - 2]) * kx, dy = (ll[i * 2 + 1] - ll[i * 2 - 1]) * 110540;
-        double len = sqrt(dx * dx + dy * dy), t = timeS * len / total, f0 = 1, f1 = 1;
+        double len = sqrt(dx * dx + dy * dy), t = timeS * len / total, f0 = 1, f1 = 1.2;
         if (len > 0 && g_cfg.traffic) {
             // the right of the way in world pixels: north is -y
             COLORREF c = TrafficAt(ll[i * 2 - 2], ll[i * 2 - 1], -dy / len, -dx / len);
-            if (c != kRouteBlue)
+            if (c != kRouteBlue) {   // (seen: free is 1 - 1, the others by their colour)
                 seen += len;
+                f1 = 1;
+            }
             if (c == kTfSlow) {
-                f0 = 1.5;
+                f0 = 1.8;
                 f1 = 2.5;
             } else if (c == kTfJam) {
-                f0 = 2.5;
-                f1 = 5;
+                f0 = 3;
+                f1 = 5.5;
                 jam += len;
             } else if (c == kTfStand) {
-                f0 = 4;
+                f0 = 5;
                 f1 = 10;
                 jam += len;
             }
@@ -2800,7 +2807,7 @@ enum { kAltGo = 74, kAltPanel = 75 };   // (HitOverMap's ids: the cards 70 + k)
 static bool CardRect(int k, RECT* r)   // k: an alternative, kAltGo - "ПОЕХАЛИ", kAltPanel - the panel itself
 {
     int n = RouteAlts(), h = n > 2 ? 78 : 96;
-    if (n < 2 || k < 0 || (k >= n && k < kAltGo))
+    if (n < 1 || k < 0 || (k >= n && k < kAltGo))
         return false;
     if (k == kAltPanel)
         SetRect(r, 16, 56, 336, 466);
@@ -2840,9 +2847,11 @@ static int  s_altFollow;
 
 static void AltFit()
 {
-    if (RouteAlts() < 2) {
-        if (s_altFit) {
-            g_cfg.follow = s_altFollow;
+    if (!RouteAlts()) {
+        if (s_altFit) {   // "ПОЕХАЛИ" (a tap on the map, the car driving off): to the car at z16 (the user 2026-11-24)
+            g_cfg.follow = s_altFollow != FOLLOW_OFF ? s_altFollow : s_gps.valid ? FOLLOW_HEADING : FOLLOW_OFF;
+            if (g_cfg.follow != FOLLOW_OFF)
+                g_cfg.z = 16;
             s_altFit = false;
             UserChanged();
         }
@@ -2850,17 +2859,23 @@ static void AltFit()
     }
     if (s_altFit)
         return;
-    double xy[64], cx, cy;
+    enum { kFitPts = 32, kFitAlts = 3 };   // (32 points of each: its bends in the box too)
+    double xy[kFitAlts * kFitPts * 2], cx, cy;
     int n = 0;
-    for (int k = 0; k < RouteAlts(); k++) {
+    for (int k = 0; k < RouteAlts() && k < kFitAlts; k++) {
         const double* ll;
         int np;
         double t, d;
         RouteAltGet(k, &ll, &np, &t, &d);
-        for (int i = 0; i < 8 && np > 1; i++)   // (eight points of each: enough for the box)
-            GeoToWorld(ll[i * (np - 1) / 7 * 2], ll[i * (np - 1) / 7 * 2 + 1], 0, &xy[n * 2], &xy[n * 2 + 1]), n++;
+        for (int i = 0; i < kFitPts && np > 1; i++) {
+            int at = i * (np - 1) / (kFitPts - 1) * 2;
+            GeoToWorld(ll[at], ll[at + 1], 0, &xy[n * 2], &xy[n * 2 + 1]);
+            n++;
+        }
     }
-    int z = FitZoom(xy, n, 380, 330, 5, 17, &cx, &cy);
+    // the free part right of the panel (464 x 438 around its middle 568, 261), 16 px kept at its edges: the zoom's
+    // steps are twofold - the route fills a half to all of it (the user 2026-11-28: it was a box of 380 x 330)
+    int z = FitZoom(xy, n, 432, 404, 5, 17, &cx, &cy);
     if (z < 0)
         return;
     s_altFollow = g_cfg.follow;
@@ -2882,15 +2897,15 @@ static COLORREF AltRange(const AltEst& e, double timeS, wchar_t* line)   // the 
         wcscpy(line, L"пробок на пути не видно");
         return kTextDim;
     }
-    wchar_t a[24], b[24];
+    wchar_t a[24];
     FmtMin(a, 24, e.minS);
-    FmtMin(b, 24, e.maxS);
+    int m0 = (e.minS + 59) / 60, m1 = (e.maxS + 59) / 60;
     if (e.maxS - e.minS < 120)
         _snwprintf(line, 96, Tr(L"с пробками ~%s"), a);
     else if (e.maxS < 3600)
-        _snwprintf(line, 96, Tr(L"с пробками %d–%d мин"), (e.minS + 59) / 60, (e.maxS + 59) / 60);
-    else
-        _snwprintf(line, 96, Tr(L"с пробками %s – %s"), a, b);
+        _snwprintf(line, 96, Tr(L"с пробками %d–%d мин"), m0, m1);
+    else   // (the card's width: "1:22–1:45", not "1 ч 22 мин – 1 ч 45 мин" - cut off, 2026-11-24)
+        _snwprintf(line, 96, Tr(L"с пробками %d:%02d–%d:%02d"), m0 / 60, m0 % 60, m1 / 60, m1 % 60);
     line[95] = 0;
     return e.jamM > 300 ? kTextErr : e.maxS > timeS * 1.3 ? kOrange : RGB(120, 220, 120);
 }
@@ -2952,51 +2967,61 @@ static void DrawCards(HDC dc)
         DrawAltCard(dc, k, r, sig);
 }
 
+// A line of points (lon, lat pairs) over the map: an edge 9 px wide, its middle 5 px; segment by segment, cut to the
+// map's box (and the third person's view's fog)
+static void GeoLine(HDC dc, const double* ll, int np, COLORREF edgeC, COLORREF inC, double cx, double cy, double vx,
+                    double vy, double angle)
+{
+    if (np < 2)
+        return;
+    double ra = angle * M_PI / 180.0, rc = cos(ra), rs = sin(ra);
+    double l = g_cfg.mapX - 50, t = g_cfg.mapY - 50, r = g_cfg.mapX + g_cfg.mapW + 50, b = g_cfg.mapY + g_cfg.mapH + 50;
+    const Tilt* tp = ViewTilt();
+    HPEN edge = CreatePen(PS_SOLID, 9, edgeC), in = CreatePen(PS_SOLID, 5, inC);
+    double px = 0, py = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        HGDIOBJ op = SelectObject(dc, pass ? in : edge);
+        for (int i = 0; i < np; i++) {
+            double gx, gy;
+            GeoToWorld(ll[i * 2], ll[i * 2 + 1], g_cfg.z, &gx, &gy);
+            double dx = gx - vx, dy = gy - vy, x = cx + dx * rc + dy * rs, y = cy - dx * rs + dy * rc;
+            if (i > 0) {
+                double x0 = px - cx, y0 = py - cy, x1 = x - cx, y1 = y - cy;
+                bool tcut, seen = LiftSeg(tp, &x0, &y0, &x1, &y1, &tcut);   // (the third person's view)
+                x0 += cx;
+                y0 += cy;
+                x1 += cx;
+                y1 += cy;
+                if (seen && ClipSeg(&x0, &y0, &x1, &y1, l, t, r, b) &&
+                    (fabs(x1 - x0) + fabs(y1 - y0) >= 1 || i == np - 1)) {
+                    POINT seg[2] = { { Round(x0), Round(y0) }, { Round(x1), Round(y1) } };
+                    Polyline(dc, seg, 2);
+                } else if (fabs(x1 - x0) + fabs(y1 - y0) < 1) {
+                    continue;   // (too short: the next point continues from this one's start)
+                }
+            }
+            px = x;
+            py = y;
+        }
+        SelectObject(dc, op);
+    }
+    DeleteObject(edge);
+    DeleteObject(in);
+}
+
 // The alternatives' lines under the chosen one: grey, a number in the middle.
 static void DrawAltLines(HDC dc, double cx, double cy, double vx, double vy, double angle)
 {
     int n = RouteAlts();
     if (n < 2)
         return;
-    double ra = angle * M_PI / 180.0, rc = cos(ra), rs = sin(ra);
-    double l = g_cfg.mapX - 50, t = g_cfg.mapY - 50, r = g_cfg.mapX + g_cfg.mapW + 50, b = g_cfg.mapY + g_cfg.mapH + 50;
     for (int k = 0; k < n; k++) {
         const double* ll;
         int np;
         double timeS, distM;
         if (k == RouteAltCur() || !RouteAltGet(k, &ll, &np, &timeS, &distM) || np < 2)
             continue;
-        const Tilt* tp = ViewTilt();
-        HPEN edge = CreatePen(PS_SOLID, 9, RGB(70, 76, 86)), in = CreatePen(PS_SOLID, 5, RGB(160, 170, 186));
-        double px = 0, py = 0;
-        for (int pass = 0; pass < 2; pass++) {
-            HGDIOBJ op = SelectObject(dc, pass ? in : edge);
-            for (int i = 0; i < np; i++) {
-                double gx, gy;
-                GeoToWorld(ll[i * 2], ll[i * 2 + 1], g_cfg.z, &gx, &gy);
-                double dx = gx - vx, dy = gy - vy, x = cx + dx * rc + dy * rs, y = cy - dx * rs + dy * rc;
-                if (i > 0) {
-                    double x0 = px - cx, y0 = py - cy, x1 = x - cx, y1 = y - cy;
-                    bool tcut, seen = LiftSeg(tp, &x0, &y0, &x1, &y1, &tcut);   // (the third person's view)
-                    x0 += cx;
-                    y0 += cy;
-                    x1 += cx;
-                    y1 += cy;
-                    if (seen && ClipSeg(&x0, &y0, &x1, &y1, l, t, r, b) &&
-                        (fabs(x1 - x0) + fabs(y1 - y0) >= 1 || i == np - 1)) {
-                        POINT seg[2] = { { Round(x0), Round(y0) }, { Round(x1), Round(y1) } };
-                        Polyline(dc, seg, 2);
-                    } else if (fabs(x1 - x0) + fabs(y1 - y0) < 1) {
-                        continue;   // (too short: the next point continues from this one's start)
-                    }
-                }
-                px = x;
-                py = y;
-            }
-            SelectObject(dc, op);
-        }
-        DeleteObject(edge);
-        DeleteObject(in);
+        GeoLine(dc, ll, np, RGB(70, 76, 86), RGB(160, 170, 186), cx, cy, vx, vy, angle);
         // its number at the middle of the line
         const double* m = ll + (np / 2) * 2;
         double gx, gy, sx, sy;
@@ -3087,7 +3112,7 @@ static int RouteFrom(const double* ll, int np, double* cut)
 {
     RouteInfo ri;
     RouteGet(&ri);
-    if (ri.state != ROUTE_ON || !s_gps.valid || RouteAlts() >= 2)
+    if (ri.state != ROUTE_ON || !s_gps.valid || RouteAlts())
         return -1;
     return RouteCut(ll, np, ri.seg - 8, ri.seg + 1, s_gps.lon, s_gps.lat, 50, cut);
 }
@@ -3253,6 +3278,58 @@ static void DrawRoute(HDC dc, double cx, double cy, double vx, double vy, double
     }
 }
 
+static void Disc(HDC dc, int x, int y, int r, COLORREF c)
+{
+    HBRUSH b = CreateSolidBrush(c);
+    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
+    Ellipse(dc, x - r, y - r, x + r + 1, y + r + 1);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(b);
+}
+
+// The trip's track (s_trk; the design review 2026-12-07: "the past", not the route): its line (GeoLine, under the
+// route) the accent's, thinner than the route's blue (as the alternatives'), a dark edge for light and dark tiles
+// alike; here, over the map's names, its points as small dots - a few a trip (one in 5 minutes), the straight pieces
+// between them seen as such - its start a filled dot, its end a ring.
+static void TrackMark(HDC dc, int x, int y, int i)   // point i's sign
+{
+    if (i == 0) {
+        Disc(dc, x, y, 9, kInk);
+        Disc(dc, x, y, 7, kOrange);
+    } else if (i == s_trkN - 1) {
+        Disc(dc, x, y, 10, kInk);
+        Disc(dc, x, y, 8, kOrange);
+        Disc(dc, x, y, 4, RGB(255, 255, 255));
+    } else {
+        Disc(dc, x, y, 4, kInk);
+        Disc(dc, x, y, 2, RGB(255, 255, 255));
+    }
+}
+
+static bool NearMap(double x, double y)   // on the map, or 12 px round it
+{
+    return x >= g_cfg.mapX - 12 && y >= g_cfg.mapY - 12 && x <= g_cfg.mapX + g_cfg.mapW + 12 &&
+           y <= g_cfg.mapY + g_cfg.mapH + 12;
+}
+
+static void DrawTrackDots(HDC dc, double cx, double cy, double vx, double vy, double angle)
+{
+    int lx = -100, ly = -100;
+    for (int i = 0; i < s_trkN; i++) {
+        double gx, gy, sx, sy;
+        GeoToWorld(s_trk[i * 2], s_trk[i * 2 + 1], g_cfg.z, &gx, &gy);
+        if (!ScreenOf(gx, gy, vx, vy, cx, cy, angle, &sx, &sy) || !NearMap(sx, sy))
+            continue;
+        int x = Round(sx), y = Round(sy);
+        if (i > 0 && i < s_trkN - 1 && abs(x - lx) + abs(y - ly) < 10)
+            continue;   // (a dot on the last one's: left out; the ends always there)
+        TrackMark(dc, x, y, i);
+        lx = x;
+        ly = y;
+    }
+}
+
 // The favourites' signs (vfavs.h VFAV_*): a shape and up to four holes in it (the background's colour), in tenths
 // of the radius.
 struct FavGlyph { signed char p[12][2]; int n; signed char h[4][4][2]; int nh; };
@@ -3356,7 +3433,7 @@ static unsigned WarnWanted()   // the points warned of on the way: bumps, danger
 static bool LayerBox(int* box, double vx, double vy)
 {
     bool shown = (g_cfg.parking && !g_cfg.traffic && g_cfg.z >= kParkingZ) ||
-                 ((g_cfg.layerSignals || g_cfg.layerBumps || g_cfg.layerDangers) && g_cfg.z >= kLayerZ);
+                 ((g_cfg.layerSignals || g_cfg.layerBumps || g_cfg.layerDangers || g_cfg.layerCams) && g_cfg.z >= kLayerZ);
     if (shown) {
         double lon0, lat0, lon1, lat1;
         WorldToGeo(vx - kLayerViewPx, vy - kLayerViewPx, g_cfg.z, &lon0, &lat1);
@@ -3396,28 +3473,113 @@ static void SignalMark(HDC dc, int x, int y)   // a dark box of three lights
     DeleteObject(box);
 }
 
-// The road sign's look: a warning triangle with the bump in it, or (a danger: the user 2026-11-22) a "!"
-static void WarnSign(HDC dc, int x, int y, bool bump)
+static void Hump(HDC dc, int x, int y, int w)   // a bump's shape, its base at y, w each side
+{
+    POINT h[4] = { { x - w, y }, { x - w / 2, y - 6 }, { x + w / 2, y - 6 }, { x + w, y } };
+    Polygon(dc, h, 4);
+}
+
+// The picture in a warning triangle (the ink's brush selected, no pen), as the road signs have it (the user 2026-11-28:
+// the dangers' signs were all one "!"): a bump; a crossing - a walker; a bad road - two humps; a dangerous turn - the
+// bent arrow; a dangerous crossroads - the cross; another danger - "!"
+static void WarnGlyph(HDC dc, int x, int y, int kind, int type)
+{
+    if (kind == LAY_BUMP) {
+        Hump(dc, x, y + 7, 7);
+        return;
+    }
+    switch (type) {
+    case DANGER_CROSSING: {   // a walker in a stride: lines of the ink's pen
+        HPEN walk = CreatePen(PS_SOLID, 2, RGB(25, 25, 25));
+        HGDIOBJ op = SelectObject(dc, walk);
+        POINT body[2] = { { x + 1, y - 1 }, { x - 1, y + 3 } }, legs[3] = { { x - 5, y + 8 }, { x - 1, y + 3 }, { x + 4, y + 8 } },
+              arms[3] = { { x - 4, y + 2 }, { x, y }, { x + 4, y + 2 } };
+        Ellipse(dc, x, y - 6, x + 4, y - 2);
+        Polyline(dc, body, 2);
+        Polyline(dc, legs, 3);
+        Polyline(dc, arms, 3);
+        SelectObject(dc, op);
+        DeleteObject(walk);
+        break;
+    }
+    case DANGER_BAD_ROAD:
+        Hump(dc, x - 4, y + 7, 4);
+        Hump(dc, x + 4, y + 7, 4);
+        break;
+    case DANGER_TURN: {
+        POINT arrow[7] = { { x - 4, y + 8 }, { x - 4, y - 1 }, { x + 1, y - 1 }, { x + 1, y - 5 }, { x + 7, y + 1 },
+                           { x + 1, y + 7 }, { x + 1, y + 3 } };
+        POINT stem[4] = { { x - 4, y + 8 }, { x + 1, y + 3 }, { x, y + 3 }, { x - 1, y + 8 } };
+        Polygon(dc, arrow, 7);
+        Polygon(dc, stem, 4);
+        break;
+    }
+    case DANGER_CROSSROADS:
+        Rectangle(dc, x - 1, y - 5, x + 2, y + 9);
+        Rectangle(dc, x - 6, y + 1, x + 7, y + 4);
+        break;
+    default:
+        Rectangle(dc, x - 1, y - 5, x + 2, y + 4);   // (no pen: the right and bottom edges not drawn)
+        Rectangle(dc, x - 1, y + 5, x + 2, y + 8);
+    }
+}
+
+// The road sign's look: a warning triangle, in it the bump or the danger's own picture
+static void WarnSign(HDC dc, int x, int y, int kind, int type)
 {
     POINT tri[3] = { { x, y - 12 }, { x + 13, y + 10 }, { x - 13, y + 10 } };
-    POINT hump[5] = { { x - 7, y + 7 }, { x - 3, y + 1 }, { x + 3, y + 1 }, { x + 7, y + 7 }, { x - 7, y + 7 } };
     HBRUSH y1 = CreateSolidBrush(RGB(250, 205, 50)), ink = CreateSolidBrush(RGB(25, 25, 25));
     HPEN pen = CreatePen(PS_SOLID, 2, RGB(190, 40, 40));
     HGDIOBJ ob = SelectObject(dc, y1), op = SelectObject(dc, pen);
     Polygon(dc, tri, 3);
     SelectObject(dc, ink);
     SelectObject(dc, GetStockObject(NULL_PEN));
-    if (bump) {
-        Polygon(dc, hump, 5);
-    } else {
-        Rectangle(dc, x - 1, y - 5, x + 2, y + 4);   // (no pen: the right and bottom edges not drawn)
-        Rectangle(dc, x - 1, y + 5, x + 2, y + 8);
-    }
+    WarnGlyph(dc, x, y, kind, type);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(pen);
     DeleteObject(ink);
     DeleteObject(y1);
+}
+
+// A speed camera (cams.lay; the user 2026-11-28): a plate with a camera - blue a fixed one, red dot a red-light one,
+// orange a mobile ambush - and its limit in a red ring at the corner when known
+static void CameraMark(HDC dc, int x, int y, int type, int limit)
+{
+    COLORREF plate = type == 5 ? RGB(230, 130, 30) : RGB(35, 95, 200);
+    HBRUSH b = CreateSolidBrush(plate), white = CreateSolidBrush(RGB(255, 255, 255));
+    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(WHITE_PEN));
+    RoundRect(dc, x - 11, y - 9, x + 12, y + 12, 7, 7);
+    SelectObject(dc, white);
+    SelectObject(dc, GetStockObject(NULL_PEN));
+    RoundRect(dc, x - 7, y - 3, x + 8, y + 8, 3, 3);   // the body
+    Rectangle(dc, x - 3, y - 6, x + 3, y - 2);          // its top
+    SelectObject(dc, b);
+    Ellipse(dc, x - 3, y - 1, x + 4, y + 6);            // the lens
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(white);
+    DeleteObject(b);
+    if (type == 3) {   // red light
+        HBRUSH red = CreateSolidBrush(RGB(230, 50, 40));
+        HGDIOBJ o2 = SelectObject(dc, red), p2 = SelectObject(dc, GetStockObject(WHITE_PEN));
+        Ellipse(dc, x - 15, y - 15, x - 5, y - 5);
+        SelectObject(dc, p2);
+        SelectObject(dc, o2);
+        DeleteObject(red);
+    }
+    if (limit > 0) {
+        wchar_t t[8];
+        _snwprintf(t, 8, L"%d", limit);
+        t[7] = 0;
+        HPEN ring = CreatePen(PS_SOLID, 2, RGB(210, 40, 40));
+        HGDIOBJ o3 = SelectObject(dc, GetStockObject(WHITE_BRUSH)), p3 = SelectObject(dc, ring);
+        Ellipse(dc, x + 2, y - 20, x + 21, y - 1);
+        SelectObject(dc, p3);
+        SelectObject(dc, o3);
+        DeleteObject(ring);
+        Text(dc, s_fontTiny, RGB(20, 20, 20), x + 2, y - 20, x + 21, y - 1, DT_CENTER, t);
+    }
 }
 
 static void ParkingMark(HDC dc, int x, int y, int fee)   // red paid, green free, grey: not told (never as free: a fine)
@@ -3437,7 +3599,9 @@ static void LayerMark(HDC dc, const LayerPoint& p, int x, int y)
     if (p.kind == LAY_PARKING)
         ParkingMark(dc, x, y, p.fee);
     else if (p.kind == LAY_BUMP || p.kind == LAY_DANGER)
-        WarnSign(dc, x, y, p.kind == LAY_BUMP);
+        WarnSign(dc, x, y, p.kind, p.fee);
+    else if (p.kind == LAY_CAMERA)
+        CameraMark(dc, x, y, p.fee, p.places);
     else
         SignalMark(dc, x, y);
 }
@@ -3446,7 +3610,8 @@ static bool LayerShown(const LayerPoint& p)
 {
     if (p.kind == LAY_PARKING)
         return g_cfg.parking && !g_cfg.traffic && g_cfg.z >= kParkingZ;
-    return LayerWanted(p, LayersWanted(g_cfg.layerSignals, g_cfg.layerBumps, g_cfg.layerDangers)) && g_cfg.z >= kLayerZ;
+    return LayerWanted(p, LayersWanted(g_cfg.layerSignals, g_cfg.layerBumps, g_cfg.layerDangers, g_cfg.layerCams)) &&
+           g_cfg.z >= kLayerZ;
 }
 
 static void ParkPriceTag(HDC dc, int x, int y, int rub)
@@ -3561,7 +3726,8 @@ static void MarkPaint(HDC dc, int x, int y, void* arg)
 // A layer's sign as ready pixels (stamp.cpp): GDI's brushes, pens and shapes once a kind, not each sign each frame
 static void LayerStamp(HDC dc, const LayerPoint& p, int x, int y)
 {
-    StampKey key = { L"#layer", 6, p.kind, p.kind == LAY_PARKING ? p.fee : 0, kMarkR, 0 };
+    StampKey key = { L"#layer", 6, p.kind, p.kind == LAY_SIGNAL || p.kind == LAY_BUMP ? 0 : p.fee, kMarkR,   // (its type)
+                     p.kind == LAY_CAMERA ? p.places : 0 };
     StampDraw(dc, key, x - kMarkR, y - kMarkR, 2 * kMarkR + 1, 2 * kMarkR + 1, MarkPaint, (void*)&p, kMarkR, kMarkR);
 }
 
@@ -3642,7 +3808,7 @@ static void DrawLayerWarning(HDC dc)
     if (r.right - 58 - sz.cx < r.left)
         r.left = r.right - 58 - sz.cx;
     Card(dc, r, 16);
-    WarnSign(dc, r.left + 26, r.top + 24, bump);
+    WarnSign(dc, r.left + 26, r.top + 24, s_layer[at].kind, s_layer[at].fee);
     Text(dc, s_fontLabel, kText, r.left + 46, r.top, r.right - 8, r.bottom, DT_LEFT, s);
 }
 
@@ -3813,6 +3979,7 @@ static void DrawMap(HDC dc)
 
     DrawLayers(dc, cx, cy, vx, vy, angle);
     PartLap(PT_LAYERS);
+    GeoLine(dc, s_trk, s_trkN, kInk, kOrange, cx, cy, vx, vy, angle);   // (the track: no points - none)
     DrawRoute(dc, cx, cy, vx, vy, angle);
     PartLap(PT_ROUTE);
     if (g_cfg.vector && drawn) {   // the names over the turned frame, upright (vtile.cpp); over the route and the layers'
@@ -3825,6 +3992,7 @@ static void DrawMap(HDC dc)
     }
     PartLap(PT_LABELS);
     DrawAttribution(dc, mr);
+    DrawTrackDots(dc, cx, cy, vx, vy, angle);
     DrawFavMarks(dc, cx, cy, vx, vy, angle);
     ZoomKeep(dc, mr, vx, vy, !tilt && angle == 0);
     DrawGpsMarker(dc, cx, cy, vx, vy, angle);
@@ -3953,11 +4121,11 @@ static void DrawSettings(HDC dc)
     PageTop(dc, L"Настройки карты", s_setPressed == S_BACK, 400);
 
     if (!g_cfg.vector)
-        wcscpy(s, L"растровая, тайлы OSM");
+        wcscpy(s, L"онлайн, тайлы OSM");
     else if (g_cfg.detail)
-        _snwprintf(s, 160, Tr(L"векторная · детализация: %s"), Tr(kDetailLow[g_cfg.detail - 1]));
+        _snwprintf(s, 160, Tr(L"оффлайн · детализация: %s"), Tr(kDetailLow[g_cfg.detail - 1]));
     else
-        _snwprintf(s, 160, Tr(L"векторная · детализация: авто (%s)"), Tr(kDetailLow[VTileDetail()]));
+        _snwprintf(s, 160, Tr(L"оффлайн · детализация: авто (%s)"), Tr(kDetailLow[VTileDetail()]));
     MainRow(dc, 0, L"Карта", s, true);
     DrawCtl(dc, kSetCtl[S_MAPS], s_setPressed == S_MAPS, s_fontLabel, L"КАРТЫ");
     // (the voice's switch is in the route's sheet - no room for an eighth row here: its state said in this one)
@@ -3978,7 +4146,7 @@ static void DrawSettings(HDC dc)
     if (LogFile(path))   // (a long one: its end, "…" before it - the row's width)
         _snwprintf(s, 160, wcslen(path) > 44 ? L"…%s" : L"%s", path + (wcslen(path) > 44 ? wcslen(path) - 43 : 0));
     else
-        wcscpy(s, g_cfg.log ? L"некуда писать: нет карты памяти" : L"OSMapsCE.log: выключен");
+        wcscpy(s, g_cfg.log ? L"некуда писать: нет карты памяти" : L"журнал выключен");
     MainRow(dc, 3, L"Журнал", s, true);
     Stepper(dc, S_LOG_PREV, S_LOG_NEXT, g_cfg.log ? L"Вкл" : L"Выкл");
     GpsLine(s, 160);
@@ -4258,9 +4426,9 @@ static void MapsLine(HDC dc)   // the job's line, with the download's progress w
 static void MapsLook(HDC dc)
 {
     wchar_t s[64];
-    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"векторная, OpenFreeMap" : L"растровая, тайлы OSM", true);
+    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM", true);
     StepperAt(dc, kMapsCtl[M_KIND_PREV], kMapsCtl[M_KIND_NEXT], s_mapsPressed - M_KIND_PREV,
-              g_cfg.vector ? L"Вектор" : L"Растр");
+              g_cfg.vector ? L"Оффлайн" : L"Онлайн");
     if (g_cfg.detail)
         wcscpy(s, L"меньше деталей — быстрее рисуется");
     else
@@ -4276,7 +4444,7 @@ static void MapsLook(HDC dc)
     MainRow(dc, 4, L"Неровности", L"значки и предупреждение в пути", true);
     StepperAt(dc, kMapsCtl[M_BUMP_PREV], kMapsCtl[M_BUMP_NEXT], s_mapsPressed - M_BUMP_PREV, g_cfg.layerBumps ? L"Вкл" : L"Выкл");
     static const wchar_t* kDangerSet[DANGERS_COUNT] = { L"Выкл", L"Основные", L"Все" };
-    MainRow(dc, 5, L"Опасности", L"значки и предупреждение, openspeedcam.net", true);
+    MainRow(dc, 5, L"Опасности", L"значки и предупреждение, New Navitel", true);
     StepperAt(dc, kMapsCtl[M_DANGER_PREV], kMapsCtl[M_DANGER_NEXT], s_mapsPressed - M_DANGER_PREV,
               kDangerSet[g_cfg.layerDangers]);
     MainRow(dc, 6, L"Карты областей", L"маршрут и поиск без интернета", false);
@@ -4620,7 +4788,7 @@ static bool TripShown()
 {
     RouteInfo ri;
     RouteGet(&ri);
-    return ri.state == ROUTE_ON && !s_dockShown && RouteAlts() < 2 && s_pickSlot < 0 && !s_lpMenu && s_lpStop < 0;
+    return ri.state == ROUTE_ON && !s_dockShown && !RouteAlts() && s_pickSlot < 0 && !s_lpMenu && s_lpStop < 0;
 }
 
 // The arrival by the clock: "14:41"
@@ -4705,11 +4873,25 @@ static void DrawLimit(HDC dc, int cx, int cy, int v)
     Text(dc, v >= 100 ? s_fontCap : s_fontLabel, RGB(10, 10, 10), cx - 16, cy - 11, cx + 16, cy + 12, DT_CENTER, t);
 }
 
+// A card's "x", a round 40 px sign at x, y (the route's trip, the track); pressed - the accent's
+static void CloseX(HDC dc, int x, int y, bool down)
+{
+    RECT r = { x, y, x + 40, y + 40 };
+    Tile(dc, r, down ? kOrange : kPanel2, down ? kOrange : kPanel2, 40);
+    HPEN pen = CreatePen(PS_SOLID, 3, down ? kInk : kText);
+    HGDIOBJ op = SelectObject(dc, pen);
+    POINT a[2] = { { x + 13, y + 13 }, { x + 28, y + 28 } }, b2[2] = { { x + 28, y + 13 }, { x + 13, y + 28 } };
+    Polyline(dc, a, 2);
+    Polyline(dc, b2, 2);
+    SelectObject(dc, op);
+    DeleteObject(pen);
+}
+
 static void DrawTrip(HDC dc)
 {
     RouteInfo ri;
     RouteGet(&ri);
-    if (s_gps.valid && !s_dockShown && RouteAlts() < 2) {   // the speed, bottom left
+    if (s_gps.valid && !s_dockShown && !RouteAlts()) {   // the speed, bottom left
         RECT c = { 20, 394, 94, 468 };
         Card(dc, c, 37);
         wchar_t v[8];
@@ -4724,16 +4906,90 @@ static void DrawTrip(HDC dc)
     RECT p = { 196, 400, 604, 466 };
     Card(dc, p, 33);
     DrawTripColumns(dc, ri, 262, 120, 406);
-    RECT x = { 552, 413, 592, 453 };
-    bool down = s_planPressed == P_TRIP_X;
-    Tile(dc, x, down ? kOrange : kPanel2, down ? kOrange : kPanel2, 40);
-    HPEN pen = CreatePen(PS_SOLID, 3, down ? kInk : kText);
-    HGDIOBJ op = SelectObject(dc, pen);
-    POINT a[2] = { { 565, 426 }, { 580, 441 } }, b2[2] = { { 580, 426 }, { 565, 441 } };
-    Polyline(dc, a, 2);
-    Polyline(dc, b2, 2);
-    SelectObject(dc, op);
-    DeleteObject(pen);
+    CloseX(dc, 552, 413, s_planPressed == P_TRIP_X);
+}
+
+// The trip's track's chip (s_trk): on top under the clock, right of the route's cards (the guide's, at the left), its
+// name and its "x" (the track closed, 52 x 56 px to tap). Asked for a trip with no points: "no such trip"
+// there a while.
+static const RECT kTrackChip = { 412, kStatusH + 6, 712, kStatusH + 62 };
+
+static bool TrackChipShown()
+{
+    return s_trkN > 0 || (s_trkNoteTick && GetTickCount() - s_trkNoteTick < kTrackNoteMs);
+}
+
+static void DrawTrackCard(HDC dc)
+{
+    if (!TrackChipShown())
+        return;
+    const RECT& p = kTrackChip;
+    Card(dc, p, 18);
+    if (s_trkN < 1) {
+        Text(dc, s_fontLabel, kTextErr, p.left, p.top, p.right, p.bottom, DT_CENTER, L"Поездка не найдена");
+        return;
+    }
+    Text(dc, s_fontCap, kTextDim, p.left + 16, p.top + 5, p.right - 56, p.top + 23, DT_LEFT, L"Поездка");
+    Text(dc, s_fontLabel, kText, p.left + 16, p.top + 22, p.right - 56, p.bottom - 4, DT_LEFT, s_trkName);
+    CloseX(dc, p.right - 48, p.top + 8, s_planPressed == P_TRACK_X);
+}
+
+// The view on the whole track (track.cpp TrackFit): clear of the chip and the status line on top, the buttons at the
+// right - a box 140 px narrower than the map, 180 lower, its middle 32 px left of the map's and 30 lower; not following
+// the car
+static void TrackFitView()
+{
+    double lon, lat, x, y;
+    int z = TrackFit(s_trk, s_trkN, g_cfg.mapW - 140, g_cfg.mapH - 180, 5, 17, &lon, &lat);
+    if (z < 0)
+        return;
+    GeoToWorld(lon, lat, z, &x, &y);
+    g_cfg.z = z;
+    g_cfg.follow = FOLLOW_OFF;
+    WorldToGeo(x + 32, y - 30, z, &g_cfg.lon, &g_cfg.lat);
+    UserChanged();
+}
+
+static bool TrackOff()   // the track closed, the view before it back; false: none was shown
+{
+    if (!s_trk)
+        return false;
+    free(s_trk);
+    s_trk = NULL;
+    s_trkN = 0;
+    g_cfg.lon = s_trkLon;
+    g_cfg.lat = s_trkLat;
+    g_cfg.z = s_trkZ;
+    g_cfg.follow = s_trkFollow;
+    return true;
+}
+
+// VestaTrip's "track": trip id's points from the file (track.h), shown; none - "no such trip" a while
+static void TrackShow(const wchar_t* path, const wchar_t* id, const wchar_t* name)
+{
+    char aid[40];
+    if (!WideCharToMultiByte(CP_UTF8, 0, id, -1, aid, sizeof(aid), NULL, NULL))
+        aid[0] = 0;
+    TrackOff();
+    s_trk = (double*)malloc(kTrackMax * 2 * sizeof(double));
+    int n = s_trk ? TrackLoad(path, aid, s_trk, kTrackMax) : -1;
+    Log("track: %S, trip %s: %d points", path, aid, n);
+    if (n < 1) {
+        free(s_trk);
+        s_trk = NULL;
+        s_trkNoteTick = GetTickCount() | 1;
+        UserChanged();   // (the view before a track shown: back)
+        return;
+    }
+    s_trkN = n;
+    s_trkNoteTick = 0;
+    wcsncpy(s_trkName, name, 79);
+    s_trkName[79] = 0;
+    s_trkLon = g_cfg.lon;
+    s_trkLat = g_cfg.lat;
+    s_trkZ = g_cfg.z;
+    s_trkFollow = g_cfg.follow;
+    TrackFitView();
 }
 
 // ---- the search screen
@@ -4745,7 +5001,7 @@ enum { kHitRows = 5 };   // (the panel beside the map: design v3)
 // The favourites the query names (the user 2026-11-21: the search finds them too) - the list's first rows.
 static int FavFound(int* idx)
 {
-    return s_showFavs ? 0 : VFavsFind(&s_favs, s_kb.text, idx, VFAV_MAX);
+    return s_showFavs ? 0 : VFavsFind(&s_favs, s_vkb.k.text, idx, VFAV_MAX);
 }
 
 // The list scrolls (the user 2026-11-21: favourites past the fifth could not be chosen): s_listTop - the first row
@@ -4835,20 +5091,7 @@ static bool SearchRect(int id, RECT* r)
         SetRect(r, 76, 6, s_cw - 12, 50);
         return true;
     }
-    int row, col;
-    if (id >= K_SHIFT && id <= K_FIND) {   // the bottom row: Shift, language, space, backspace, find
-        static const int x[6] = { 8, 128, 248, 518, 638, 792 };   // (the find key wider: СОХРАНИТЬ with room)
-        int k = id - K_SHIFT;
-        SetRect(r, x[k], kKbY + 4 * kKbRowH, x[k + 1] - 6, kKbY + 5 * kKbRowH - 6);
-        return true;
-    }
-    row = id / 16;
-    col = id % 16;
-    if (row > 3 || col >= VKeysRowLen(&s_kb, row))
-        return false;
-    int n = VKeysRowLen(&s_kb, row), w = (784 - (n - 1) * 6) / n, x0 = 8 + (784 - (n * w + (n - 1) * 6)) / 2;
-    SetRect(r, x0 + col * (w + 6), kKbY + row * kKbRowH, x0 + col * (w + 6) + w, kKbY + (row + 1) * kKbRowH - 6);
-    return true;
+    return id <= K_FIND && VKbdKeyRect(&s_vkb, id, r);   // the keys (K_SHIFT..K_FIND are vkbd's VKB_SHIFT..VKB_OK)
 }
 
 static int HitSearch(int x, int y)   // (the panel last: under its rows)
@@ -4988,32 +5231,32 @@ static void FavAddrTick()   // each second: the next favourite without its addre
 static void FavNamed()   // the keyboard's name for the new favourite (or the card's one): kept
 {
     char u[VFAV_NAME * 3];
-    WideCharToMultiByte(CP_UTF8, 0, s_kb.text, -1, u, sizeof(u), NULL, NULL);
+    WideCharToMultiByte(CP_UTF8, 0, s_vkb.k.text, -1, u, sizeof(u), NULL, NULL);
     if (s_favRename >= 0) {
-        int i = VFavsRename(&s_favs, s_favRename, s_kb.text);
+        int i = VFavsRename(&s_favs, s_favRename, s_vkb.k.text);
         FavRenameDone(i >= 0 ? i : s_favRename);
         if (i >= 0) {
             FavsSave();
             Log("favs: renamed \"%s\"", u);
         }
-    } else if (s_kb.text[0] && (s_favEdit = VFavsAdd(&s_favs, s_kb.text, s_lpLat, s_lpLon)) >= 0) {
+    } else if (s_vkb.k.text[0] && (s_favEdit = VFavsAdd(&s_favs, s_vkb.k.text, s_lpLat, s_lpLon)) >= 0) {
         if (!FavAddrOf(s_favEdit))   // (the card's address: the point's own)
             FavsSave();   // (its card at once: the sign chosen there - the user 2026-11-03: not by the name)
         Log("favs: \"%s\" %.5f, %.5f", u, s_lpLat, s_lpLon);
     }
     s_favName = false;
     s_search = false;
-    VKeysOpen(&s_kb, L"", kQueryCap);
+    VKeysOpen(&s_vkb.k, L"", kQueryCap);
 }
 
 static void OnSearchKey(int id)
 {
-    int n = (int)wcslen(s_kb.text), c = s_kb.cur < n ? s_kb.cur : n;
+    int n = (int)wcslen(s_vkb.k.text), c = s_vkb.k.cur < n ? s_vkb.k.cur : n;
     if (id == K_BACK && s_favName) {   // no name: no favourite (renaming: the name kept, its card again)
         FavRenameDone(s_favRename);
         s_favName = false;
         s_search = false;
-        VKeysOpen(&s_kb, L"", kQueryCap);
+        VKeysOpen(&s_vkb.k, L"", kQueryCap);
     } else if (id == K_BACK) {
         if (s_showHits)
             s_showHits = s_showFavs = false;
@@ -5028,14 +5271,14 @@ static void OnSearchKey(int id)
         s_showHits = s_showFavs = false;
         s_fitDone = false;
     } else if (id == K_SHIFT) {
-        s_kb.shift = !s_kb.shift;
+        s_vkb.k.shift = !s_vkb.k.shift;
     } else if (id == K_LANG) {
-        s_kb.en = !s_kb.en;
+        s_vkb.k.en = !s_vkb.k.en;
     } else if (id == K_SPACE) {
-        if (c > 0 && s_kb.text[c - 1] != L' ' && s_kb.text[c] != L' ')   // (no doubled spaces, none first)
-            VKeysType(&s_kb, L' ');
+        if (c > 0 && s_vkb.k.text[c - 1] != L' ' && s_vkb.k.text[c] != L' ')   // (no doubled spaces, none first)
+            VKeysType(&s_vkb.k, L' ');
     } else if (id == K_BS) {
-        VKeysBack(&s_kb);
+        VKeysBack(&s_vkb.k);
     } else if (id == K_FIND && s_favName) {
         FavNamed();
     } else if (id == K_FIND && n) {
@@ -5045,7 +5288,7 @@ static void OnSearchKey(int id)
         s_listTop = 0;
         s_showHits = true;
         s_fitDone = false;
-        SearchStart(s_kb.text, lon, lat);   // (the query is in the log as the request's URL)
+        SearchStart(s_vkb.k.text, lon, lat);   // (the query is in the log as the request's URL)
     } else if (id >= K_HIT) {
         SearchHit hit;
         const SearchHit* h = ListHit(id - K_HIT, &hit) ? &hit : NULL;
@@ -5062,7 +5305,7 @@ static void OnSearchKey(int id)
             RouteToHit(h);
         }
     } else if (id / 16 < 4) {
-        VKeysType(&s_kb, VKeysChar(&s_kb, id / 16, id % 16));
+        VKeysType(&s_vkb.k, VKeysChar(&s_vkb.k, id / 16, id % 16));
     }
     InvalidateRect(s_wnd, NULL, FALSE);
 }
@@ -5076,7 +5319,7 @@ static void Bar(HDC dc, int x, int y, int w, int h, COLORREF c)   // the cursor'
 // The query on the field from the part in sight, the cursor (keyboard shown) where it is, "‹ ›" where more is
 static void DrawQuery(HDC dc, const RECT& r)
 {
-    if (!s_kb.text[0]) {
+    if (!s_vkb.k.text[0]) {
         Text(dc, s_fontBig, kTextDim, kFieldX, r.top, kFieldR, r.bottom, DT_LEFT,
              s_showHits ? L"" : s_favName ? L"Короткое имя: Дом, Работа…" : L"Адрес или место");
         if (!s_showHits)
@@ -5084,15 +5327,15 @@ static void DrawQuery(HDC dc, const RECT& r)
         return;
     }
     HGDIOBJ of = SelectObject(dc, s_fontBig);
-    int cx = kFieldX + VKeysLayout(&s_kb, dc, kFieldR - kFieldX);
+    int cx = kFieldX + VKeysLayout(&s_vkb.k, dc, kFieldR - kFieldX);
     SelectObject(dc, of);
     wchar_t shown[VKEYS_MAX];
-    wcsncpy(shown, s_kb.text + s_kb.view, s_kb.visN);
-    shown[s_kb.visN] = 0;
+    wcsncpy(shown, s_vkb.k.text + s_vkb.k.view, s_vkb.k.visN);
+    shown[s_vkb.k.visN] = 0;
     Text(dc, s_fontBig, kText, kFieldX, r.top, kFieldR + 8, r.bottom, DT_LEFT, shown);
-    if (s_kb.view > 0)
+    if (s_vkb.k.view > 0)
         Text(dc, s_fontBig, kOrange, r.left + 2, r.top, kFieldX, r.bottom, DT_CENTER, L"‹");
-    if (s_kb.view + s_kb.visN < (int)wcslen(s_kb.text))
+    if (s_vkb.k.view + s_vkb.k.visN < (int)wcslen(s_vkb.k.text))
         Text(dc, s_fontBig, kOrange, kFieldR, r.top, r.right, r.bottom, DT_CENTER, L"›");
     if (!s_showHits)
         Bar(dc, cx - 1, r.top + 8, 3, r.bottom - r.top - 16, kOrange);
@@ -5171,7 +5414,7 @@ static void DrawHits(HDC dc)   // the found places beside the map (design v3), n
     Hairline(dc, box, 20);
     HitsRect(K_FIELD, &r);
     Tile(dc, r, kPanel2, kOrange, 22);
-    Text(dc, s_fontBig, kText, r.left + 16, r.top, r.right - 12, r.bottom, DT_LEFT, s_showFavs ? L"Избранное" : s_kb.text);
+    Text(dc, s_fontBig, kText, r.left + 16, r.top, r.right - 12, r.bottom, DT_LEFT, s_showFavs ? L"Избранное" : s_vkb.k.text);
     if (HitsMessage(dc))
         return;
     double lon, lat;
@@ -5243,23 +5486,14 @@ static void DrawSearch(HDC dc)
         }
         return;
     }
-    static const wchar_t* kBottom[5] = { L"Aa", NULL, L"ПРОБЕЛ", L"СТЕРЕТЬ", L"НАЙТИ" };
-    const wchar_t* find = s_favName ? L"СОХРАНИТЬ" : L"НАЙТИ";
-    for (int id = 0; id <= K_FIND; id++) {
-        if (!SearchRect(id, &r))
-            continue;
-        bool lit = s_kbPressed == id || (id == K_FIND && s_kb.text[0]) ||
-                   (id == K_SHIFT && s_kb.shift);
-        wchar_t cap[16] = { 0 };   // (СОХРАНИТЬ: 9 letters - 8 overran it)
-        if (id < K_SHIFT)
-            cap[0] = VKeysChar(&s_kb, id / 16, id % 16);
-        else
-            wcsncpy(cap, id == K_LANG ? (s_kb.en ? L"РУС" : L"ENG") : id == K_FIND ? find : kBottom[id - K_SHIFT], 15);
-        COLORREF kc = lit ? kOrange : kPanel2;
-        Tile(dc, r, kc, kc, 16);
-        Text(dc, id < K_SHIFT ? s_fontBig : s_fontLabel, lit ? kInk : kText, r.left, r.top, r.right, r.bottom,
-             DT_CENTER, cap);
-    }
+    // the keys: vkbd's (the others on the corners, a long press - their bubble; the user 2026-11-28: "не вижу доп
+    // символов")
+    s_vkb.ok = s_favName ? L"СОХРАНИТЬ" : L"НАЙТИ";
+    s_vkb.okLit = s_vkb.k.text[0] != 0;
+    if (!s_vkb.bn)
+        s_vkb.pressed = s_kbPressed >= 0 && s_kbPressed <= K_FIND ? s_kbPressed : VKB_NONE;
+    VKbdLook l = { kPanel2, kPanel2, kOrange, kInk, kText, kTextDim, kLine, s_fontBig, s_fontSmall, s_fontLabel };
+    VKbdDraw(dc, &s_vkb, &l);
 }
 
 // ---- the route editor
@@ -5790,7 +6024,7 @@ static void FavRenameStart(int i)   // the keyboard, its name in it (FavRenameDo
     s_favRename = i;
     s_favName = true;
     s_showHits = s_showFavs = false;
-    VKeysOpen(&s_kb, s_favs.f[i].name, VFAV_NAME - 1);
+    VKeysOpen(&s_vkb.k, s_favs.f[i].name, VFAV_NAME - 1);
     s_search = true;
 }
 
@@ -6004,6 +6238,67 @@ static bool WhereRect(int id, RECT* r)
 
 static bool TripShown();
 
+// The layers' window (the user 2026-11-28: the traffic button's turns gave way to a window of switches), over the map:
+// a row a layer (layers.h LYR_*), its switch at the right; a tap beside it closes it
+static const wchar_t* const kLayerRow[LYR_COUNT] = { L"Пробки", L"Камеры", L"Неровности", L"Светофоры",
+                                                      L"Другие опасности", L"Парковки" };
+
+static bool LayRect(int id, RECT* r)
+{
+    if (!s_layersOn || id < L_ROW || id > L_BOX)
+        return false;
+    if (id == L_BOX)
+        SetRect(r, 200, 52, 600, 464);
+    else
+        SetRect(r, 216, 104 + (id - L_ROW) * 58, 584, 156 + (id - L_ROW) * 58);
+    return true;
+}
+
+static LayerSet LayersNow()
+{
+    LayerSet s = { g_cfg.traffic, g_cfg.parking, g_cfg.layerSignals, g_cfg.layerBumps, g_cfg.layerDangers, g_cfg.layerCams };
+    return s;
+}
+
+static void OnLayerRow(int row)
+{
+    LayerSet s = LayersNow();
+    LayersToggle(&s, row);
+    g_cfg.traffic = s.traffic;
+    g_cfg.parking = s.parking;
+    g_cfg.layerSignals = s.signals;
+    g_cfg.layerBumps = s.bumps;
+    g_cfg.layerDangers = s.dangers;
+    g_cfg.layerCams = s.cams;
+    Log("layers: row %d %s", row, LayersOn(&s, row) ? "on" : "off");
+    UserChanged();
+}
+
+static void DrawLayersCard(HDC dc)
+{
+    RECT box, r;
+    LayRect(L_BOX, &box);
+    Card(dc, box, 20);
+    Text(dc, s_fontBig, kText, box.left + 20, box.top + 10, box.right - 20, box.top + 46, DT_LEFT, L"Слои");
+    LayerSet s = LayersNow();
+    for (int row = 0; row < LYR_COUNT; row++) {
+        LayRect(L_ROW + row, &r);
+        bool on = LayersOn(&s, row);
+        if (s_planPressed == L_ROW + row)
+            Tile(dc, r, kPanel2, kPanel2, 14);
+        Text(dc, s_fontLabel, kText, r.left + 12, r.top, r.right - 90, r.bottom, DT_LEFT, kLayerRow[row]);
+        RECT t = { r.right - 72, r.top + 11, r.right - 12, r.top + 41 };
+        Tile(dc, t, on ? kOrange : kPanel2, on ? kOrange : kPanel2, 15);
+        HBRUSH knob = CreateSolidBrush(on ? kInk : kTextDim);
+        HGDIOBJ ob = SelectObject(dc, knob), op = SelectObject(dc, GetStockObject(NULL_PEN));
+        int kx = on ? t.right - 15 : t.left + 15;
+        Ellipse(dc, kx - 11, t.top + 4, kx + 12, t.bottom - 3);
+        SelectObject(dc, op);
+        SelectObject(dc, ob);
+        DeleteObject(knob);
+    }
+}
+
 static int HitOverMap(int x, int y)
 {
     RECT r;
@@ -6020,10 +6315,14 @@ static int HitOverMap(int x, int y)
         id = HitIn(F_GO, E_BOX, FavRect, x, y);
     if (id < 0)
         id = HitIn(W_FIELD, W_BOX, WhereRect, x, y);
+    if (id < 0)
+        id = HitIn(L_ROW, L_BOX, LayRect, x, y);
     if (id >= 0)
         return id;
     if (TripShown() && x >= 196 && x < 604 && y >= 400 && y < 466)   // the trip's card: the route's editor
         return P_TRIP;
+    if (TrackChipShown() && PtInRect(&kTrackChip, pt))   // the track's chip: its "x", else the view on it again
+        return s_trkN > 0 && x >= kTrackChip.right - 52 ? P_TRACK_X : P_TRACK;
     return -1;
 }
 
@@ -6084,9 +6383,17 @@ static void OnWhere(int id)   // "Куда едем?": the field - the search; "
 
 static void OnOverMap(int id)
 {
-    if (id == P_TRIP_X) {   // the trip's "x": the route off
+    if (id >= L_ROW && id < L_BOX) {   // a layer's switch
+        OnLayerRow(id - L_ROW);
+    } else if (id == P_TRIP_X) {   // the trip's "x": the route off
         RouteClear();
         Log("ui: route off");
+    } else if (id == P_TRACK_X) {   // the track's "x": closed, the view before it
+        if (TrackOff())
+            UserChanged();
+        Log("ui: track off");
+    } else if (id == P_TRACK) {
+        TrackFitView();
     } else if (id >= 70 && id < 73) {   // an alternative card: that route on
         RouteAltChoose(id - 70);
     } else if (id == 70 + kAltGo) {   // "ПОЕХАЛИ": the one on it is
@@ -6101,14 +6408,15 @@ static void OnOverMap(int id)
         PlanStart(RoutePlanGet(), &lon, &lat, &course);
         RouteAddVia(p, lon, lat, course, true);
         s_lpMenu = false;
-    } else if (id == M_NEW) {
+    } else if (id == M_NEW) {   // the route at once (the user 2026-11-28: the plan's screen between - a step too many)
         s_lpMenu = false;
         PlanNew(s_lpLon, s_lpLat);
+        PlanGo();
     } else if (id == M_FAV) {   // the keyboard names the point
         s_lpMenu = false;
         s_favName = true;
         s_showHits = s_showFavs = false;
-        VKeysOpen(&s_kb, L"", VFAV_NAME - 1);
+        VKeysOpen(&s_vkb.k, L"", VFAV_NAME - 1);
         s_search = true;
     } else if (id == M_STOP_OUT || id == M_STOP_UP) {   // the stop out / one earlier, the route again
         RoutePlan* p = RoutePlanGet();
@@ -6356,6 +6664,8 @@ static void DrawOverMap(HDC dc)
     DrawFavCards(dc);
     if (s_lpMenu)
         DrawLpCard(dc);
+    if (s_layersOn)
+        DrawLayersCard(dc);
     DrawWhere(dc);
     DrawResume(dc);
 }
@@ -6487,7 +6797,7 @@ static const wchar_t* DockCaption(int b)
 {
     switch (b) {
     case B_HOME:     return L"ДОМОЙ";
-    case B_TRF:      return g_cfg.parking && !g_cfg.traffic ? L"ПАРКОВКИ" : L"ПРОБКИ";
+    case B_TRF:      return L"СЛОИ";
     case B_TSRC:     return g_cfg.trafficSrc == TRF_2GIS ? L"2ГИС" : L"ЯНДЕКС";
     case B_NIGHT:    return g_cfg.night ? L"ДЕНЬ" : L"НОЧЬ";   // as VestaHome: what a tap turns on
     case B_SETTINGS: return L"НАСТРОЙКИ";
@@ -6599,11 +6909,12 @@ static void Paint(HDC hdc)
         DrawPlan(dc);
     } else {
         DrawStatus(dc);
-        if (s_pickSlot < 0 && RouteAlts() < 2)   // (not over the alternatives' panel)
+        if (s_pickSlot < 0 && !RouteAlts())   // (not over the alternatives' panel)
             DrawGuide(dc);
         DrawLayerWarning(dc);
         AltFit();
         DrawTrip(dc);
+        DrawTrackCard(dc);
         DrawButtons(dc);
         DrawOverMap(dc);
     }
@@ -6712,7 +7023,7 @@ static void RouteAsked()
 
 static void OnCreate(HWND hwnd)
 {
-    VKeysOpen(&s_kb, L"", kQueryCap);
+    VKeysOpen(&s_vkb.k, L"", kQueryCap);
     {
         wchar_t path[MAX_PATH];
         PathInDir(path, L"favorites.txt");
@@ -6804,6 +7115,7 @@ static void OnDestroy(HWND hwnd)
     KillTimer(hwnd, TIMER_DOCK);
     KillTimer(hwnd, TIMER_DISK);
     KillTimer(hwnd, TIMER_LONG);
+    TrackOff();   // (the view kept: the one before a track)
     ConfigSave();
     if (s_taskbar)
         ShowWindow(s_taskbar, SW_SHOWNORMAL);
@@ -6866,6 +7178,17 @@ static int VhReceive(const wchar_t* cmd)   // 2 = a button taken (VestaHome leav
             wcscpy(s_toName, L"Избранное");
         s_toTick = s_toLat || s_toLon ? GetTickCount() | 1 : 0;
         Log("vh: route to %.5f, %.5f", s_toLat, s_toLon);
+        return 1;
+    }
+    if (!wcsncmp(cmd, L"track\t", 6)) {   // VestaTrip: a trip's track (track.h) - "file", "id", "name"
+        wchar_t path[MAX_PATH], id[40], name[80];
+        if (!VhapField(cmd, L"file", path, MAX_PATH))
+            path[0] = 0;
+        if (!VhapField(cmd, L"id", id, 40))
+            id[0] = 0;
+        if (!VhapField(cmd, L"name", name, 80))
+            wcscpy(name, id);
+        TrackShow(path, id, name);
         return 1;
     }
     if (!wcsncmp(cmd, L"key", 3) && cmd[3] == L'\t') {
@@ -7020,16 +7343,19 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         const COPYDATASTRUCT* c = (const COPYDATASTRUCT*)lp;
         if (!c || c->dwData != VHAP_MAGIC || !c->lpData)
             return FALSE;
-        wchar_t cmd[256];
+        wchar_t cmd[512];   // (VhapSend's longest: 511; a track's file path in it)
         int n = (int)(c->cbData / sizeof(wchar_t));
-        n = n > 255 ? 255 : n;
+        n = n > 511 ? 511 : n;
         memcpy(cmd, c->lpData, n * sizeof(wchar_t));
         cmd[n] = 0;
         return VhReceive(cmd);
     }
-    case WM_CREATE:
+    case WM_CREATE: {
+        RECT kb = { 8, kKbY, 792, kKbY + 5 * kKbRowH };   // the search's keys (their text: VKeysOpen at each search)
+        VKbdInit(&s_vkb, kb, L"НАЙТИ");
         OnCreate(hwnd);
         return 0;
+    }
 
     case WM_DESTROY:
         OnDestroy(hwnd);
@@ -7071,6 +7397,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 FollowGps();
                 if (FrameSig() != s_paintSig)
                     InvalidateRect(hwnd, NULL, FALSE);
+            }
+            return 0;
+        }
+        if (wp == TIMER_KBHOLD) {   // a letter held: its others in a bubble over it
+            KillTimer(hwnd, TIMER_KBHOLD);
+            if (s_search && s_kbPressed >= 0 && s_kbPressed < K_SHIFT) {
+                s_vkb.pressed = s_kbPressed;
+                VKbdHold(&s_vkb);
+                InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
         }
@@ -7207,7 +7542,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             else if (wp == 13)
                 OnSearchKey(K_FIND);
             else if (wp >= 32) {
-                VKeysType(&s_kb, (wchar_t)wp);
+                VKeysType(&s_vkb.k, (wchar_t)wp);
                 s_showHits = false;
                 InvalidateRect(hwnd, NULL, FALSE);
             }
@@ -7233,8 +7568,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             s_setPressed = HitSettings(x, y);
         } else if (s_search) {
             s_kbPressed = HitSearch(x, y);
+            s_vkb.bn = 0;
+            if (s_kbPressed >= 0 && s_kbPressed < K_SHIFT)   // a letter: its long press (TIMER_KBHOLD)
+                SetTimer(hwnd, TIMER_KBHOLD, kLongMs, NULL);
             if (s_kbPressed == K_FIELD && !s_showHits)   // the cursor to the finger
-                VKeysCursorAt(&s_kb, x - kFieldX, kFieldR - kFieldX);
+                VKeysCursorAt(&s_vkb.k, x - kFieldX, kFieldR - kFieldX);
             if (s_kbPressed < 0 && s_showHits)   // beside the found places' panel: the search closed
                 SearchClose();
             if (s_showHits && s_kbPressed >= K_HIT && y >= 120) {   // on the rows: maybe a scroll
@@ -7247,8 +7585,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             s_planPressed = HitPlan(x, y);
         } else if ((s_planPressed = HitOverMap(x, y)) >= 0) {
             // the picker's "cancel", the long press menu
-        } else if (s_lpMenu || s_lpStop >= 0 || s_favMenu >= 0 || s_favEdit >= 0 || s_resume) {
-            s_lpMenu = s_resume = false;   // a tap beside the menu closes it (the route kept: asked again next time)
+        } else if (s_lpMenu || s_lpStop >= 0 || s_favMenu >= 0 || s_favEdit >= 0 || s_resume || s_layersOn) {
+            s_lpMenu = s_resume = s_layersOn = false;   // a tap beside the menu closes it (the route kept: asked again next time)
             s_lpStop = -1;
             s_favMenu = s_favEdit = -1;
             s_favSure = false;
@@ -7284,8 +7622,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
             return 0;
         }
+        if (s_search && s_vkb.bn) {   // the bubble's pick follows the finger
+            if (VKbdMove(&s_vkb, x, y))
+                InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+        }
         if (s_search && s_kbPressed == K_FIELD && !s_showHits) {   // the cursor follows the finger
-            VKeysCursorAt(&s_kb, x - kFieldX, kFieldR - kFieldX);
+            VKeysCursorAt(&s_vkb.k, x - kFieldX, kFieldR - kFieldX);
             InvalidateRect(hwnd, NULL, FALSE);
             return 0;
         }
@@ -7331,8 +7674,13 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         } else if (s_kbPressed >= 0) {
             int c = s_kbPressed;
             s_kbPressed = -1;
-            if (HitSearch(x, y) == c)
+            KillTimer(hwnd, TIMER_KBHOLD);
+            if (s_vkb.bn) {   // the bubble: the one picked, wherever the finger lifts
+                VKbdUp(&s_vkb, x, y);
+                InvalidateRect(hwnd, NULL, FALSE);
+            } else if (HitSearch(x, y) == c) {
                 OnSearchKey(c);
+            }
         } else if (s_planPressed >= 0) {
             int c = s_planPressed;
             s_planPressed = -1;
@@ -7369,7 +7717,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                     OnLongPress(px, py);
             } else if (s_pickSlot >= 0) {
                 PickAt(px, py);
-            } else if (RouteAlts() >= 2) {
+            } else if (RouteAlts()) {
                 RouteAltsDone();
             } else if ((s_favMenu = FavAt(px, py)) >= 0) {   // a favourite's mark: its menu
                 // (the user 2026-11-08, a Shturmann: "any tap at z16-z17 opens a favourite" - where it was, where the mark)
@@ -7451,15 +7799,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
 #endif
 {
-    // "route<TAB>lat=..<TAB>lon=..<TAB>name=.." (VestaHome's map widget, a favourite): VhReceive's command - to the
-    // copy running, or taken once the window is up
+    // "route<TAB>lat=..<TAB>lon=..<TAB>name=.." (VestaHome's map widget, a favourite), "track<TAB>file=..<TAB>id=..
+    // <TAB>name=.." (VestaTrip): VhReceive's command - to the copy running, or taken once the window is up
     if (cmdLine && cmdLine[0] == L'"') {   // (quoted: the PC's argument with its tabs)
         cmdLine++;
         wchar_t* q = wcsrchr(cmdLine, L'"');
         if (q)
             *q = 0;
     }
-    bool routeArg = cmdLine && !wcsncmp(cmdLine, L"route\t", 6);
+    bool routeArg = cmdLine && (!wcsncmp(cmdLine, L"route\t", 6) || !wcsncmp(cmdLine, L"track\t", 6));
     GetModuleFileName(NULL, g_dir, MAX_PATH);
     wchar_t* slash = wcsrchr(g_dir, L'\\');
     if (slash)

@@ -1,5 +1,5 @@
 """speedcams.py - speed cameras and road dangers for a region (the user 2026-11-22: only through the PC loader), from
-openspeedcam.net's export for Navitel (cp1251 CSV: IDX,X,Y,TYPE,SPEED,DirType,Direction; X lon, Y lat, degrees).
+New Navitel's export for Navitel (cp1251 CSV: IDX,X,Y,TYPE,SPEED,DirType,Direction; X lon, Y lat, degrees).
 
 The region's folder gets speedcam.txt (the cameras, the same CSV - VestaHome's CamLine reads it) and danger.lay (the
 speed bumps and the dangers as OSMapsCE's layers file, make_layers.py's format). TYPE, Navitel's: 1, 4 a static
@@ -28,7 +28,7 @@ COUNTRY = dict(dict.fromkeys(UKRAINE, ('UA',)), belarus=('BY',), kazakhstan=('KZ
                **dict.fromkeys(('crimea', 'donetsk', 'luhansk'), ('RU', 'UA')))   # any other region: Russia's
 HEADER = 'IDX,X,Y,TYPE,SPEED,DirType,Direction'
 CAMS = (1, 3, 4, 5)
-LIMIT_MIN, LIMIT_MAX = 10, 160   # openspeedcam.net's fillers, no limits: its red-light cameras' 5, the "no limit" 160
+LIMIT_MIN, LIMIT_MAX = 10, 160   # New Navitel's fillers, no limits: its red-light cameras' 5, the "no limit" 160
 
 
 CAMS_101 = (25, 155)   # 101's cameras: a lane camera, a radar complex (written as static cameras, 1)
@@ -88,18 +88,25 @@ def drop(path):
         os.remove(path)
 
 
+CAMS_LAY = 'cams.lay'   # the same cameras for OSMapsCE's map (the user 2026-11-28: a layer of them)
+LAY_CAMERA = 5
+
+
 def write_speedcam(path, rows):
-    """The cameras as the source has them (ASCII, CRLF, its header), the fillers' limits 0; none: no file (an old one
-    off). Their count."""
+    """The cameras as the source has them (ASCII, CRLF, its header), the fillers' limits 0, and beside it cams.lay -
+    OSMapsCE's points (kind 5, fee its type, places its limit); none: neither file (old ones off). Their count."""
     cams = [(r, camera(r[3], r[4])) for r in rows]
     cams = [(r, c) for r, c in cams if c]
+    lay = os.path.join(os.path.dirname(path), CAMS_LAY)
     if not cams:
         drop(path)
+        drop(lay)
         return 0
     with open(path, 'w', newline='\r\n') as f:
         f.write(HEADER + '\n')
         for r, c in cams:
             f.write('%d,%r,%r,%d,%d,%d,%d\n' % (r[:3] + c + r[5:]))
+    make_layers.write([(round(r[2] * 1e6), round(r[1] * 1e6), LAY_CAMERA, c[0], c[1]) for r, c in cams], lay)
     return len(cams)
 
 
@@ -136,7 +143,7 @@ def download(cache_dir, fetch, country):
             return f.read()
     raw = fetch(url(country))
     if not raw.lstrip(b'\xef\xbb\xbf \r\n').startswith(b'IDX,'):
-        raise ValueError('openspeedcam.net: not the cameras file')
+        raise ValueError('New Navitel: not the cameras file')
     os.makedirs(cache_dir, exist_ok=True)
     with open(path + '.part', 'wb') as f:
         f.write(raw)

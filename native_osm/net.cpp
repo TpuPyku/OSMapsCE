@@ -293,7 +293,7 @@ static void Fetch(const MapRequest& r, MapResult* res)
             StampFile(h, g_today);   // fresh for another cache_days
             CloseHandle(h);
         }
-        if (!ImageFromFile(file, &res->img))
+        if (!TileFromFile(file, &res->img))   // (broken: deleted, the next one a whole download)
             res->err = NET_DECODE;
         free(body);
         Log("net: %s%s -> %d (HTTP 304, %lu ms)", host, path, res->err, GetTickCount() - t0);

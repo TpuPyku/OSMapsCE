@@ -28,7 +28,14 @@ import speedcams
 import yadisk
 from maps_lang import EN
 
-LANG_FILE = os.path.join(os.environ.get('APPDATA') or tempfile.gettempdir(), 'OSMapsCE-Maps.lang')   # the choice kept
+APP = 'OSMCE-PC-Downloader'   # the program's name (the user 2026-11-24; was OSMapsCE-Maps)
+LANG_FILE = os.path.join(os.environ.get('APPDATA') or tempfile.gettempdir(), APP + '.lang')   # the choice kept
+_OLD_LANG = os.path.join(os.path.dirname(LANG_FILE), 'OSMapsCE-Maps.lang')   # (the old name's: taken over once)
+if not os.path.exists(LANG_FILE) and os.path.exists(_OLD_LANG):
+    try:
+        os.replace(_OLD_LANG, LANG_FILE)
+    except OSError:
+        pass
 
 
 def ui_lang():
@@ -78,7 +85,7 @@ def region_title(r):
 MAXZOOM = 15   # Protomaps' deepest: the house numbers, the car parks
 STATE = {'new': T('нет'), 'update': T('есть новее'), 'ok': T('свежая')}
 kTilesPart = 0.75   # a region's progress: its tiles up to here, then the release's zip (the graph, the search)
-RELEASE = '1.2'   # the loader's own number, raised by hand (it changes less often than OSMapsCE); the date: build_app.bat's
+RELEASE = '1.3'   # the loader's own number, raised by hand (it changes less often than OSMapsCE); the date: build_app.bat's
 try:
     from app_build import BUILD
 except ImportError:   # (run from the sources)
@@ -90,9 +97,9 @@ def app_version(build=BUILD):
     return '%s.%s' % (RELEASE, build) if build else RELEASE
 
 
-STAGE = 'OSMapsCE-Maps'   # the PC's temp folder the maps go to first (copy_to: onto the card after)
+STAGE = APP   # the PC's temp folder the maps go to first (copy_to: onto the card after)
 STAGE_DAYS = 7            # left longer (a job given up): removed, not gone on with
-CAMS_CACHE = os.path.join(tempfile.gettempdir(), STAGE + '-cams')   # openspeedcam.net's file, once a run (speedcams)
+CAMS_CACHE = os.path.join(tempfile.gettempdir(), STAGE + '-cams')   # New Navitel's file, once a run (speedcams)
 
 
 http_get = pmextract.http_get
@@ -549,17 +556,81 @@ GO, BUSY, STOPPING = T('Собрать выбранные карты'), T('От�
 MAP_W, MAP_H = 560, 520
 
 
+class RegionMap:
+    """The regions' map on a canvas - the loader's and VestaHome-Setup's (the user 2026-12-07): their outlines lit as
+    region_look says (paint), a click on one - on_pick(name), a drag moves the map, the wheel nearer / farther, the
+    region under the mouse titled on top (title(name))."""
+
+    def __init__(self, tk, parent, w, h, on_pick, title):
+        self.w, self.h, self.on_pick, self.title = w, h, on_pick, title
+        self.shapes, self.press = None, None
+        self.canvas = tk.Canvas(parent, width=w, height=h, bg=PANEL, highlightthickness=0)
+        self.canvas.create_text(w // 2, h // 2, text=T('Карта областей загружается…'), fill=DIM, tags='note')
+        self.hover = self.canvas.create_text(12, 12, anchor='nw', text='', fill=TEXT, font=('Segoe UI', 11, 'bold'))
+        for event, handler in (('<ButtonPress-1>', self.press_at), ('<B1-Motion>', self.drag),
+                               ('<ButtonRelease-1>', self.release), ('<MouseWheel>', self.wheel),
+                               ('<Motion>', self.motion)):
+            self.canvas.bind(event, handler)
+
+    def show(self, shapes):   # the outlines ({name: rings}; None - none known: the list alone)
+        self.shapes = shapes
+        self.canvas.delete('region')
+        self.canvas.itemconfigure('note', text='' if shapes else T('Карты областей нет — выбор по списку'))
+        if not shapes:
+            return
+        xy = fit(shapes, self.w, self.h)
+        for name in sorted(shapes, key=lambda n: -box_area(shapes[n])):   # the big ones first: the small on top
+            for ring in shapes[name]:
+                self.canvas.create_polygon([c for p in ring for c in xy(*p)], fill=ROW, outline=EDGE,
+                                           tags=('region', 'r:' + name))
+        self.canvas.tag_raise(self.hover)
+
+    def paint(self, chosen, st):
+        for name in self.shapes or ():
+            fill, edge = region_look(name in chosen, st.get(name))
+            self.canvas.itemconfigure('r:' + name, fill=fill, outline=edge)
+
+    def region_at(self, x, y):
+        for item in reversed(self.canvas.find_overlapping(x, y, x, y)):
+            for tag in self.canvas.gettags(item):
+                if tag.startswith('r:'):
+                    return tag[2:]
+        return None
+
+    def press_at(self, e):
+        self.press, self.last, self.moved = (e.x, e.y), (e.x, e.y), False
+
+    def drag(self, e):
+        if self.press and (abs(e.x - self.press[0]) > 4 or abs(e.y - self.press[1]) > 4):
+            self.moved = True
+        if self.press and self.moved:
+            self.canvas.move('region', e.x - self.last[0], e.y - self.last[1])
+            self.last = (e.x, e.y)
+
+    def release(self, e):
+        name = self.region_at(e.x, e.y) if self.press and not self.moved else None
+        self.press = None
+        if name:
+            self.on_pick(name)
+
+    def wheel(self, e):
+        f = 1.25 if e.delta > 0 else 0.8
+        self.canvas.scale('region', e.x, e.y, f, f)
+
+    def motion(self, e):
+        name = self.region_at(e.x, e.y)
+        self.canvas.itemconfigure(self.hover, text=self.title(name) if name else '')
+
+
 class App:
     def __init__(self, tk, ttk):
         self.tk, self.ttk = tk, ttk
         self.news = queue.Queue()
         self.stop = threading.Event()   # "Отменить запись": the job's next progress raises Cancelled
         self.cat = {'regions': []}
-        self.shapes = None
         self.chosen = set()
-        self.press = None
         self.root = tk.Tk()
-        self.root.title(T('Карты OSMapsCE ') + app_version())
+        self.root.title(APP + ' ' + app_version())
         self.root.configure(bg=INK)
         self.drive = tk.StringVar(value=(removable_drives() or [''])[0])
         self.find = tk.StringVar()
@@ -616,14 +687,9 @@ class App:
                               'перетаскивание — сдвинуть карту'), style='Dim.TLabel').pack(side='left', padx=6)
         middle = ttk.Frame(self.root)
         middle.pack(fill='both', expand=True, padx=12, pady=8)
-        self.map = self.tk.Canvas(middle, width=MAP_W, height=MAP_H, bg=PANEL, highlightthickness=0)
+        self.regions = RegionMap(self.tk, middle, MAP_W, MAP_H, self.map_pick, self.map_title)
+        self.map = self.regions.canvas
         self.map.pack(side='left', fill='both')
-        self.map.create_text(MAP_W // 2, MAP_H // 2, text=T('Карта областей загружается…'), fill=DIM, tags='note')
-        self.hover = self.map.create_text(12, 12, anchor='nw', text='', fill=TEXT, font=('Segoe UI', 11, 'bold'))
-        for event, handler in (('<ButtonPress-1>', self.map_press), ('<B1-Motion>', self.map_drag),
-                               ('<ButtonRelease-1>', self.map_release), ('<MouseWheel>', self.map_wheel),
-                               ('<Motion>', self.map_motion)):
-            self.map.bind(event, handler)
         self.tree = ttk.Treeview(middle, columns=('size', 'have', 'state', FILES, DISK), height=16, selectmode='none')
         for col, text, w in (('#0', T('Область'), 280), ('size', T('Граф и поиск'), 100), ('have', T('На флешке'), 100),
                              ('state', T('Состояние'), 100), (FILES, T('С сервера'), 100), (DISK, T('С Я.Диска'), 140)):
@@ -645,7 +711,7 @@ class App:
         bottom.pack(fill='x', padx=12, pady=(0, 12))
         self.go = ttk.Button(bottom, text=GO, style='Go.TButton', command=self.write_chosen)
         self.go.pack(side='left')
-        ttk.Checkbutton(bottom, text=T('Камеры и опасности (openspeedcam.net)'),
+        ttk.Checkbutton(bottom, text=T('Камеры и опасности (New Navitel)'),
                         variable=self.cams_on).pack(side='left', padx=12)
         ttk.Button(bottom, text=T('Удалить с флешки'), command=self.remove_chosen).pack(side='right')
         ttk.Button(bottom, text=T('Обновить камеры'), command=self.update_cams).pack(side='right', padx=6)
@@ -745,59 +811,21 @@ class App:
             self.refresh()
         return 'break'
 
-    # ---- the map: the regions' outlines, lit as their rows
+    # ---- the map (RegionMap): the regions' outlines, lit as their rows
 
     def on_outlines(self, shapes):
-        self.shapes = shapes
-        self.map.delete('region')
-        self.map.itemconfigure('note', text='' if shapes else T('Карты областей нет — выбор по списку'))
-        if not shapes:
-            return
-        xy = fit(shapes, MAP_W, MAP_H)
-        for name in sorted(shapes, key=lambda n: -box_area(shapes[n])):   # the big ones first: the small on top
-            for ring in shapes[name]:
-                self.map.create_polygon([c for p in ring for c in xy(*p)], fill=ROW, outline=EDGE,
-                                        tags=('region', 'r:' + name))
-        self.map.tag_raise(self.hover)
+        self.regions.show(shapes)
         self.refresh()
 
     def paint(self, st):
-        for name in self.shapes or ():
-            fill, edge = region_look(name in self.chosen, st.get(name))
-            self.map.itemconfigure('r:' + name, fill=fill, outline=edge)
+        self.regions.paint(self.chosen, st)
 
-    def region_at(self, x, y):
-        for item in reversed(self.map.find_overlapping(x, y, x, y)):
-            for tag in self.map.gettags(item):
-                if tag.startswith('r:'):
-                    return tag[2:]
-        return None
+    def map_pick(self, name):
+        self.chosen = toggled(self.chosen, name)
+        self.refresh()
 
-    def map_press(self, e):
-        self.press, self.last, self.moved = (e.x, e.y), (e.x, e.y), False
-
-    def map_drag(self, e):
-        if self.press and (abs(e.x - self.press[0]) > 4 or abs(e.y - self.press[1]) > 4):
-            self.moved = True
-        if self.press and self.moved:
-            self.map.move('region', e.x - self.last[0], e.y - self.last[1])
-            self.last = (e.x, e.y)
-
-    def map_release(self, e):
-        name = self.region_at(e.x, e.y) if self.press and not self.moved else None
-        self.press = None
-        if name:
-            self.chosen = toggled(self.chosen, name)
-            self.refresh()
-
-    def map_wheel(self, e):
-        f = 1.25 if e.delta > 0 else 0.8
-        self.map.scale('region', e.x, e.y, f, f)
-
-    def map_motion(self, e):
-        name = self.region_at(e.x, e.y)
-        titles = {r['name']: row_title(r) for r in self.cat['regions']}
-        self.map.itemconfigure(self.hover, text=titles.get(name, name or ''))
+    def map_title(self, name):
+        return next((row_title(r) for r in self.cat['regions'] if r['name'] == name), name)
 
     # ----
 
@@ -904,7 +932,7 @@ class App:
         self.news.put(('status', T('Камеры обновлены') + self.add_cams(drive, list(installed(drive))) + '.'))
 
     def add_cams(self, drive, names):
-        """openspeedcam.net's cameras and dangers into the drive's regions (speedcams; the file once a run): what to
+        """New Navitel's cameras and dangers into the drive's regions (speedcams; the file once a run): what to
         tell. Not downloaded: told, the maps written all the same."""
         tell = lambda part, text: self.tell(T('Камеры'), part, text)   # noqa: E731
         known = [n for n in names if n in {r['name'] for r in self.cat['regions']}]   # (not the overview)
@@ -914,7 +942,7 @@ class App:
         except (OSError, ValueError) as e:
             return T(', камеры не скачаны (%s)') % e
         got = write_cams(self.cat, drive, known, files)
-        return T(', камер и опасностей: %d (данные камер: openspeedcam.net)') % got
+        return T(', камер и опасностей: %d (данные камер: New Navitel)') % got
 
     def fetch_ready(self, jobs, source, drive, cams=False):
         """The whole zips into the PC's temp folder, unpacked there, then onto the card at once (copy_to); the bar for

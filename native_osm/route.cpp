@@ -164,6 +164,10 @@ static bool      s_gpsHave;
 // Alternatives (the user's wish 2026-10-26): a route without stops is asked with up to two more; while the driver
 // chooses, the answer is kept (the chosen one is read from it again) with each one's line, time and length.
 static bool      s_wantAlts;
+// The preview (the user 2026-11-24: offline there was no "ПОЕХАЛИ", the route at once and its view too far): the
+// answer to a route the driver started is kept for the preview even with one route (offline, or with stops); a new
+// route off the line goes on at once.
+static bool      s_preview;
 static char*     s_altBody;
 static int       s_nalt, s_cur;
 static double*   s_altPts[3];
@@ -278,7 +282,7 @@ bool RouteStart(double gpsLon, double gpsLat, double course, bool gpsValid)
         return false;
     FreeRoute();
     RouteAltsDone();
-    s_wantAlts = true;
+    s_wantAlts = s_preview = true;
     s_off = false;
     s_offFixes = 0;
     s_stateText[0] = 0;
@@ -549,6 +553,21 @@ static const char* RouteN(const char* body, int k)
     return r;
 }
 
+// A route's time: the server's (OSRM or the region's graph), the city's traffic lights added - UrbanDelayS of each
+// step (OSRM's); the region's graph gives the steps no times - then of the whole route by its average speed
+static double RouteTime(const char* route)
+{
+    double t = JNum(JKey(route, "duration"), 0), add = 0;
+    bool timed = false;
+    for (const char* lg = JFirst(JKey(route, "legs")); lg; lg = JNext(lg))
+        for (const char* st = JFirst(JKey(lg, "steps")); st; st = JNext(st)) {
+            double ds = JNum(JKey(st, "duration"), 0);
+            timed = timed || ds > 0;
+            add += UrbanDelayS(JNum(JKey(st, "distance"), 0), ds);
+        }
+    return t + (timed ? add : UrbanDelayS(JNum(JKey(route, "distance"), 0), t));
+}
+
 static void OnRoute(const char* body, int k)
 {
     char code[32];
@@ -626,7 +645,7 @@ static void OnRoute(const char* body, int k)
                 s_viaShape[s_nViaShape++] = at;
         }
     }
-    s_timeS = JNum(JKey(route, "duration"), 0);
+    s_timeS = RouteTime(route);
     s_seg = 0;
     s_along = 0;
     s_off = false;
@@ -662,18 +681,19 @@ bool OnApiResult(ApiResult* r)
             int n = 0;
             for (const char* rt = RouteN(r->body, 0); rt && n < 3; rt = JNext(rt)) {
                 s_altNp[n] = Line(rt, &s_altPts[n]);
-                s_altTime[n] = JNum(JKey(rt, "duration"), 0);
+                s_altTime[n] = RouteTime(rt);
                 s_altDist[n] = JNum(JKey(rt, "distance"), 0);
                 n++;
             }
-            if (n >= 2) {   // the driver chooses: the answer is kept
+            if (n >= 2 || (n == 1 && s_preview)) {   // the driver looks (and chooses): the answer is kept
                 s_nalt = n;
                 s_altBody = r->body;
                 r->body = NULL;
-                Log("route: %d alternatives", n);
+                Log("route: the preview, %d alternatives", n);
             } else {
                 RouteAltsDone();
             }
+            s_preview = false;
             OnRoute(s_altBody ? s_altBody : r->body, 0);
             s_serial++;   // (not for an alternative chosen: the same answer)
         }
@@ -828,6 +848,8 @@ void RouteGet(RouteInfo* o)
                 o->nextM = 0;
             if (i + 1 < s_nm)
                 o->thenText = s_man[i + 1].text;
+            if (i + 1 < s_nm && s_cum[s_man[i + 1].shape] - s_cum[s_man[i].shape] <= kThenM)
+                o->thenAct = s_man[i + 1].act;   // (the voice's turn prompt: "..., then ...")
             o->man = i;
             o->act = s_man[i].act;
             break;

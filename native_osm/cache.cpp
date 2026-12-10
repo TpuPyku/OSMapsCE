@@ -265,7 +265,7 @@ CacheEntry* CacheFind(const MapRequest& r, bool loadFromDisk, bool draft)
         return e;
     }
     CachePath(path, r);
-    if (!ImageFromFile(path, &res.img))
+    if (!TileFromFile(path, &res.img))
         return NULL;
     CacheEntry* e = CacheAdd(&res, 0);
     e->fileDay = FileDay(path);
