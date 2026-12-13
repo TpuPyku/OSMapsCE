@@ -260,13 +260,19 @@ static const KindRow* Row(const Pb& layer, const Pb& cls, const Pb& detail, int 
     return NULL;
 }
 
-// The tags read: a feature's class (Protomaps: "kind", its finer "kind_detail"), its name and the Russian one (when
-// there is one: "Киев", not "Київ"), a house number (its own key), a bridge or tunnel (OpenMapTiles' "brunnel") -
-// strings; a place's rank, capital level and population, Protomaps' is_bridge, is_tunnel, OpenMapTiles' layer (OSM's:
-// a bridge's floor) - numbers (0: none)
-enum { T_CLASS, T_DETAIL, T_NAME, T_NAMERU, T_HOUSE, T_BRUNNEL, T_STRINGS, T_RANK = T_STRINGS, T_CAPITAL, T_POPULATION,
-       T_BRIDGE, T_TUNNEL, T_LAYER, T_COUNT };
-static const char* const kTagKeys[T_COUNT][2] = { { "class", "kind" }, { "kind_detail" }, { "name" }, { "name:ru" },
+// The names in the interface's language (VTileNameLang; the user 2026-12-13: abroad the local ones could be neither
+// read nor searched): the first choice name:<language>, the second (not Russian) name:latin - OpenMapTiles' name in
+// Latin letters; Russian has no second choice (the first again). Neither: the local name.
+static char s_nameKeys[2][16] = { "name:ru", "name:ru" };
+
+// The tags read: a feature's class (Protomaps: "kind", its finer "kind_detail"), its name and the two in the
+// interface's language (when there is one: "Киев", not "Київ"), a house number (its own key), a bridge or tunnel
+// (OpenMapTiles' "brunnel") - strings; a place's rank, capital level and population, Protomaps' is_bridge, is_tunnel,
+// OpenMapTiles' layer (OSM's: a bridge's floor) - numbers (0: none)
+enum { T_CLASS, T_DETAIL, T_NAME, T_NAME1, T_NAME2, T_HOUSE, T_BRUNNEL, T_STRINGS, T_RANK = T_STRINGS, T_CAPITAL,
+       T_POPULATION, T_BRIDGE, T_TUNNEL, T_LAYER, T_COUNT };
+static const char* const kTagKeys[T_COUNT][2] = { { "class", "kind" }, { "kind_detail" }, { "name" },
+                                                   { s_nameKeys[0] }, { s_nameKeys[1] },
                                                    { "housenumber", "addr_housenumber" }, { "brunnel" }, { "rank" },
                                                    { "capital" }, { "population" }, { "is_bridge" }, { "is_tunnel" },
                                                    { "layer" } };
@@ -383,7 +389,7 @@ static void ReadFeature(Pb f, Pb& tags, int& type, Pb& geom)
     }
 }
 
-// A feature's tags (T_*): the strings, the numbers; the name the Russian one when it has one
+// A feature's tags (T_*): the strings, the numbers; the name the interface language's when it has one
 struct Tags { Pb s[T_STRINGS]; int n[T_COUNT - T_STRINGS]; };
 
 static void ReadTags(Pb tags, const LayerHead& h, Tags& t)
@@ -396,8 +402,10 @@ static void ReadTags(Pb tags, const LayerHead& h, Tags& t)
             else if ((int)k == h.key[tag])
                 t.n[tag - T_STRINGS] = s_nums[v];
     }
-    if (t.s[T_NAMERU].p)
-        t.s[T_NAME] = t.s[T_NAMERU];
+    if (t.s[T_NAME2].p)
+        t.s[T_NAME] = t.s[T_NAME2];
+    if (t.s[T_NAME1].p)
+        t.s[T_NAME] = t.s[T_NAME1];
 }
 
 // A region's centre or a city of ~240 000 people and up (OpenMapTiles has no population: its rank 7 or bigger)
@@ -1223,6 +1231,19 @@ bool VTileLocal(const MapRequest& r, Image* out, bool draft)
 void VTileInit()   // before the download thread starts
 {
     InitializeCriticalSection(&s_cs);
+}
+
+void VTileNameLang(const char* code)
+{
+    EnterCriticalSection(&s_cs);
+    bool ru = !*code || !strcmp(code, "ru");
+    _snprintf(s_nameKeys[0], sizeof(s_nameKeys[0]), "name:%.10s", ru ? "ru" : code);
+    strcpy(s_nameKeys[1], ru ? s_nameKeys[0] : "name:latin");
+    for (int i = 0; i < kParsed; i++)   // (named in the language before)
+        FreeParsed(s_parsed[i]);
+    for (int i = 0; i < kLabelSets; i++)
+        ClearSet(&s_labels[i]);
+    LeaveCriticalSection(&s_cs);
 }
 
 // ---------------------------------------------------------------- the labels over the frame

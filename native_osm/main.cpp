@@ -1320,6 +1320,9 @@ static void OnSettingsCtl(int id)
         strncpy(g_cfg.lang, LangCode(), sizeof(g_cfg.lang) - 1);
         g_cfg.lang[sizeof(g_cfg.lang) - 1] = 0;
         ConfigSave();
+        VTileNameLang(LangCode());   // (the map's names in it too)
+        if (g_cfg.vector)
+            BaseRedraw();
         break;
     case S_GPS:        s_setSheet = SHEET_GPS; break;
     case S_INFO:       s_setSheet = SHEET_INFO; break;
@@ -7128,6 +7131,7 @@ static void OnCreate(HWND hwnd)
     s_near.bits = ImageCreate(kRingPx, kRingPx, &s_near.img);
     CacheInit();
     VTileInit();
+    VTileNameLang(LangCode());
 
 #ifdef UNDER_CE
     s_taskbar = FindWindow(L"HHTaskBar", NULL);

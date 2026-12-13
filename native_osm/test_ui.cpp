@@ -1,4 +1,4 @@
-﻿// test_ui.cpp - the route's start (startpt.h) and the languages (lang.cpp) on the PC. Exit code: the failed checks.
+﻿// test_ui.cpp - the route's start (startpt.h), the languages (lang.cpp), the search's paths and answers (geocode.cpp) on the PC. Exit code: the failed checks.
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
@@ -7,6 +7,7 @@
 #include "segpick.h"
 #include "recent.h"
 #include "lanes.h"
+#include "geocode.h"
 
 static int s_failed, s_checks;
 
@@ -234,8 +235,153 @@ static void TestLanes()
     Check(LaneTurns(LANE_NONE | LANE_STRAIGHT, t) == 1 && t[0] == 0, "lane turns: none and straight - one arrow");
 }
 
+static bool PathIs(const char* got, const char* want, const char* what)
+{
+    bool ok = !strcmp(got, want);
+    if (!ok)
+        printf("  %s: %s\n", what, got);
+    return ok;
+}
+
+static void TestGeoPaths()
+{
+    char p[400];
+    GeoSearchPath(GEO_PHOTON, "Lenina%205", 7, 50.1, 53.2, "", p, sizeof(p));
+    Check(PathIs(p, "/api/?q=Lenina%205&limit=7&lat=53.20000&lon=50.10000", "ru"), "geo: Photon, Russian - no lang");
+    GeoSearchPath(GEO_PHOTON, "Main", 5, -0.5, 51.25, "en", p, sizeof(p));
+    Check(PathIs(p, "/api/?q=Main&limit=5&lat=51.25000&lon=-0.50000&lang=en", "en"), "geo: Photon, English - lang=en");
+    GeoSearchPath(GEO_PHOTON, "a", 7, 1, 2, "fr", p, sizeof(p));
+    Check(strstr(p, "&lang=fr") != NULL, "geo: Photon, French - its own");
+    GeoSearchPath(GEO_PHOTON, "a", 7, 1, 2, "de", p, sizeof(p));
+    Check(strstr(p, "&lang=de") != NULL, "geo: Photon, German - its own");
+    GeoSearchPath(GEO_PHOTON, "a", 7, 1, 2, "uk", p, sizeof(p));
+    Check(!strstr(p, "lang"), "geo: Photon, a language it does not know - none (it would answer 400)");
+    GeoSearchPath(GEO_NOMINATIM, "Rustaveli", 7, 44.8, 41.7, "", p, sizeof(p));
+    Check(PathIs(p, "/search?q=Rustaveli&format=geojson&addressdetails=1&limit=7&accept-language=ru"
+                    "&viewbox=44.30000,42.20000,45.30000,41.20000", "nom"),
+          "geo: Nominatim - in Russian, the box round the point preferred");
+    GeoReversePath(GEO_PHOTON, 50.1, 53.2, "", p, sizeof(p));
+    Check(PathIs(p, "/reverse?lon=50.100000&lat=53.200000&limit=1", "rev"), "geo: Photon's address, Russian");
+    GeoReversePath(GEO_PHOTON, 50.1, 53.2, "en", p, sizeof(p));
+    Check(PathIs(p, "/reverse?lon=50.100000&lat=53.200000&limit=1&lang=en", "rev en"), "geo: Photon's address, English");
+    GeoReversePath(GEO_NOMINATIM, 44.8, 41.7, "", p, sizeof(p));
+    Check(PathIs(p, "/reverse?lat=41.700000&lon=44.800000&format=geojson&addressdetails=1&zoom=18&accept-language=ru",
+                 "rev nom"), "geo: Nominatim's address, in Russian");
+    GeoSearchPath(GEO_PHOTON, "Lenina", 7, 50.1, 53.2, "en", p, 20);
+    Check(strlen(p) == 19, "geo: the path cut to its room");
+    GeoReversePath(GEO_NOMINATIM, 44.8, 41.7, "", p, 20);
+    Check(strlen(p) == 19, "geo: the address's path cut to its room");
+}
+
+static const char kPhotonHits[] =
+    "{\"type\":\"FeatureCollection\",\"features\":["
+    "{\"geometry\":{\"coordinates\":[44.79,41.70]},\"properties\":{\"name\":\"Rustaveli\",\"street\":\"Zandukeli\","
+    "\"housenumber\":\"2\",\"city\":\"Tbilisi\",\"state\":\"Tbilisi\"}},"
+    "{\"geometry\":{\"coordinates\":[50.1,53.2]},\"properties\":{\"street\":\"Lenina\",\"housenumber\":\"5\","
+    "\"city\":\"Samara\",\"state\":\"Samara Oblast\"}},"
+    "{\"geometry\":{\"coordinates\":[50.2,53.3]},\"properties\":{\"housenumber\":\"7\",\"state\":\"S\"}},"
+    "{\"geometry\":{\"coordinates\":[50.3,53.4]},\"properties\":{\"city\":\"Syzran\",\"state\":\"Samara Oblast\"}},"
+    "{\"properties\":{\"name\":\"no point\"}},"
+    "{\"geometry\":{\"coordinates\":[1,2]},\"properties\":{}}]}";
+
+static const char kNominatimHits[] =
+    "{\"type\":\"FeatureCollection\",\"features\":["
+    "{\"type\":\"Feature\",\"properties\":{\"name\":\"\",\"address\":{\"road\":\"Rustaveli\",\"house_number\":\"25\","
+    "\"town\":\"Rustavi\",\"state\":\"Kvemo\"}},\"geometry\":{\"type\":\"Point\",\"coordinates\":[44.99,41.55]}},"
+    "{\"type\":\"Feature\",\"properties\":{\"name\":\"Theatre\",\"address\":{\"road\":\"Rustaveli\","
+    "\"village\":\"V\",\"city\":\"Tbilisi\"}},\"geometry\":{\"type\":\"Point\",\"coordinates\":[44.79,41.70]}},"
+    "{\"type\":\"Feature\",\"properties\":{\"name\":\"Hut\",\"address\":{\"village\":\"Vil\",\"hamlet\":\"H\"}},"
+    "\"geometry\":{\"type\":\"Point\",\"coordinates\":[44.5,41.5]}},"
+    "{\"type\":\"Feature\",\"properties\":{\"name\":\"Farm\",\"address\":{\"hamlet\":\"Ham\"}},"
+    "\"geometry\":{\"type\":\"Point\",\"coordinates\":[44.5,41.5]}}]}";
+
+static void TestGeoParse()
+{
+    SearchHit h[8];
+    int n = GeoParse(kPhotonHits, h, 8);
+    Check(n == 4, "geo: Photon's hits - the ones with a point and a name");
+    Check(!wcscmp(h[0].name, L"Rustaveli") && !wcscmp(h[0].sub, L"Zandukeli, 2, Tbilisi") && h[0].lon == 44.79 &&
+          h[0].lat == 41.70, "geo: Photon - a named place, its address and city under it (the state as the city: once)");
+    Check(!wcscmp(h[1].name, L"Lenina, 5") && !wcscmp(h[1].sub, L"Samara, Samara Oblast"),
+          "geo: Photon - no name: the address, the city and the state under it");
+    Check(!wcscmp(h[2].name, L"7") && !wcscmp(h[2].sub, L"S"), "geo: Photon - a house number alone");
+    Check(!wcscmp(h[3].name, L"Syzran") && !wcscmp(h[3].sub, L"Samara Oblast"), "geo: Photon - a city alone");
+    Check(GeoParse(kPhotonHits, h, 2) == 2, "geo: no more than max");
+    n = GeoParse(kNominatimHits, h, 8);
+    Check(n == 4, "geo: Nominatim's hits");
+    Check(!wcscmp(h[0].name, L"Rustaveli, 25") && !wcscmp(h[0].sub, L"Rustavi, Kvemo") && h[0].lon == 44.99 &&
+          h[0].lat == 41.55, "geo: Nominatim - an address: the road, the house, the town and the state under it");
+    Check(!wcscmp(h[1].name, L"Theatre") && !wcscmp(h[1].sub, L"Rustaveli, Tbilisi"),
+          "geo: Nominatim - a named place: the city before the village");
+    Check(!wcscmp(h[2].sub, L"Vil"), "geo: Nominatim - a village, not its hamlet");
+    Check(!wcscmp(h[3].sub, L"Ham"), "geo: Nominatim - a hamlet");
+    Check(GeoParse("{}", h, 8) == 0 && GeoParse("", h, 8) == 0, "geo: no features - none");
+    n = GeoParse("{\"features\":[{\"geometry\":{\"coordinates\":[5]},\"properties\":{\"name\":\"A\",\"city\":\"B\"}}]}",
+                 h, 8);
+    Check(n == 1 && !wcscmp(h[0].name, L"A") && !wcscmp(h[0].sub, L"B") && h[0].lon == 5 && h[0].lat == 0,
+          "geo: a one letter name and city; no latitude - 0");
+    // the longest: the name cut to 79, the line under it to 95 - nothing past them (the point after them intact)
+    char body[1200];
+    sprintf(body, "{\"features\":[{\"geometry\":{\"coordinates\":[7,8]},\"properties\":{\"street\":\"%s\","
+                  "\"housenumber\":\"%s\",\"city\":\"%s\",\"state\":\"%s\"}},"
+                  "{\"geometry\":{\"coordinates\":[7,8]},\"properties\":{\"name\":\"N\",\"street\":\"%s\","
+                  "\"housenumber\":\"%s\"}}]}",
+            "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", "99999999999999999999999",
+            "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+            "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+            "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", "99999999999999999999999");
+    n = GeoParse(body, h, 8);
+    Check(n == 2 && wcslen(h[0].name) == 79 && wcslen(h[0].sub) == 95 && h[0].sub[65] == L'T' && h[0].lon == 7 &&
+          h[0].lat == 8, "geo: a long address - its name and the line under it cut to their room");
+    Check(wcslen(h[1].sub) == 95 && h[1].sub[94] == L'9' && h[1].lon == 7 && h[1].lat == 8,
+          "geo: a long address under a name - cut to its room");
+}
+
+static SearchHit Hit(const wchar_t* name, double lon, double lat)
+{
+    SearchHit h;
+    wcscpy(h.name, name);
+    h.sub[0] = 0;
+    h.lon = lon;
+    h.lat = lat;
+    return h;
+}
+
+static void TestGeoAsk()
+{
+    SearchHit away[2] = { Hit(L"Руставели", 42.0, 44.0), Hit(L"Rustaveli", 44.8, 41.7) };
+    Check(GeoAskNominatim("", away, 2, 44.8, 41.7), "geo: Russian, the Russian name far, the near one not - ask");
+    Check(!GeoAskNominatim("en", away, 2, 44.8, 41.7), "geo: English - never");
+    SearchHit nearRu = Hit(L"улица Ленина", 50.1, 53.2);
+    Check(!GeoAskNominatim("", &nearRu, 1, 50.1, 53.2), "geo: a Russian name near - Photon's answer kept");
+    Check(GeoAskNominatim("", &nearRu, 0, 50.1, 53.2), "geo: no hits - ask");
+    SearchHit kart = Hit(L"\x10E0\x10E3\x10E1", 44.8, 41.7);   // (Georgian letters)
+    Check(GeoAskNominatim("", &kart, 1, 44.8, 41.7), "geo: a Georgian name at the point - ask");
+    SearchHit yo = Hit(L"\x0451", 44.8, 41.7), last = Hit(L"\x04FF", 44.8, 41.7), past = Hit(L"\x0500", 44.8, 41.7);
+    SearchHit before = Hit(L"\x03FF", 44.8, 41.7), first = Hit(L"\x0400", 44.8, 41.7);
+    Check(!GeoAskNominatim("", &first, 1, 44.8, 41.7), "geo: Cyrillic from U+0400");
+    Check(!GeoAskNominatim("", &yo, 1, 44.8, 41.7) && !GeoAskNominatim("", &last, 1, 44.8, 41.7),
+          "geo: Cyrillic - U+0400..U+04FF");
+    Check(GeoAskNominatim("", &past, 1, 44.8, 41.7) && GeoAskNominatim("", &before, 1, 44.8, 41.7),
+          "geo: not Cyrillic - out of U+0400..U+04FF");
+    // kGeoNearM north and east (the east's degree shorter by cos(lat): at 60 degrees half)
+    SearchHit n49 = Hit(L"Ж", 30.0, 60.0 + 49800 / 111195.0), n51 = Hit(L"Ж", 30.0, 60.0 + 50200 / 111195.0);
+    Check(!GeoAskNominatim("", &n49, 1, 30.0, 60.0) && GeoAskNominatim("", &n51, 1, 30.0, 60.0),
+          "geo: 49.8 km north near, 50.2 km far");
+    SearchHit e49 = Hit(L"Ж", 30.0 + 49800 / 55597.0, 60.0), e51 = Hit(L"Ж", 30.0 + 50200 / 55597.0, 60.0);
+    Check(!GeoAskNominatim("", &e49, 1, 30.0, 60.0) && GeoAskNominatim("", &e51, 1, 30.0, 60.0),
+          "geo: 49.8 km east near, 50.2 km far (at 60 degrees)");
+    SearchHit w51 = Hit(L"Ж", 30.0 - 51000 / 55597.0, 60.0), s51 = Hit(L"Ж", 30.0, 60.0 - 51000 / 111195.0);
+    Check(GeoAskNominatim("", &w51, 1, 30.0, 60.0) && GeoAskNominatim("", &s51, 1, 30.0, 60.0),
+          "geo: 51 km west, south - far");
+    Check(kGeoNearM == 50000, "geo: near is 50 km");
+}
+
 int main()
 {
+    TestGeoPaths();
+    TestGeoParse();
+    TestGeoAsk();
     TestRecent();
     TestStart();
     TestSegPick();

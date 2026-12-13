@@ -433,7 +433,7 @@ DWORD NetApi(int kind, const char* host, bool https, const char* path)
 {
     EnterCriticalSection(&s_cs);
     int i = 0;
-    while (i < s_nApi && (s_api[i].kind != kind || kind == API_REVERSE))
+    while (i < s_nApi && (s_api[i].kind != kind || kind == API_REVERSE || kind == API_REVERSE_RU))
         i++;
     if (i == s_nApi) {
         if (s_nApi < 4)
