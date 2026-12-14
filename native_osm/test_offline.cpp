@@ -997,6 +997,55 @@ static void ShiftChecks()
           "shift: 1 px east and south - the 1 px strips", NULL);
 }
 
+static bool PutFile(const wchar_t* path, const char* a, DWORD na, const char* b, DWORD nb)   // a, then b
+{
+    HANDLE f = CreateFile(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD wa = 0, wb = 0;
+    WriteFile(f, a, na, &wa, NULL);
+    WriteFile(f, b, nb, &wb, NULL);
+    CloseHandle(f);
+    return wa == na && wb == nb;
+}
+
+// An index made before the Russian names (no 'OSMR' part after the grid) or with a part this build does not know
+// there: searched as before, without the Russian names (the user 2026-12-13: the old regions keep working)
+static void OldIndexChecks()
+{
+    wchar_t path[MAX_PATH];
+    PathInDir(path, L"..\\OSMapsData\\tiny\\search.idx");
+    static char idx[200000];
+    DWORD len = 0;
+    OfflineSearchDrop();
+    HANDLE f = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+        ReadFile(f, idx, sizeof(idx), &len, NULL);
+        CloseHandle(f);
+    }
+    DWORD ru = len;   // where the 'OSMR' part begins
+    for (DWORD i = 0; i + 16 <= len; i++)
+        if (!memcmp(idx + i, "OSMR", 4))
+            ru = i;
+    Check(len && len < sizeof(idx) && ru < len, "old index: the test's index has the Russian names", NULL);
+    static const char kOther[16] = { 'O', 'S', 'M', 'X', (char)0xFF, (char)0xFF };   // (65535 rows: past the file)
+    static const char* const kWhat[2] = { "old index", "another part after the grid" };
+    for (int k = 0; k < 2; k++) {
+        char what[100];
+        Check(PutFile(path, idx, ru, kOther, k ? 16 : 0), "old index: written", NULL);
+        char* b = Ask("/api/?q=%D0%A2%D0%B5%D1%81%D1%82%D0%BE%D0%B2%D1%81%D0%BA&limit=7&lat=53.0&lon=50.0");   // Тестовск
+        _snprintf(what, sizeof(what), "%s: searched as before", kWhat[k]);
+        Check(Has(b, L"\"name\":\"Тестовск\""), what, b);
+        free(b);
+        b = Ask("/api/?q=%D0%BB%D0%B8%D0%BA%D0%B0&limit=7&lat=53.0&lon=50.0");   // лика: Līkā iela in Russian letters
+        _snprintf(what, sizeof(what), "%s: no Russian names", kWhat[k]);
+        Check(!Has(b, L"\"name\":\"Лика иела\",\"street\":\"\",\"housenumber\":\"\",\"city\":\"Тестовск\""), what, b);
+        free(b);
+        OfflineSearchDrop();
+    }
+    Check(PutFile(path, idx, len, "", 0), "old index: the test's index put back", NULL);
+}
+
 static void DropChecks()
 {
     char* r = Route("50.000,53.000;50.006,53.000");
@@ -1935,6 +1984,29 @@ int main()
     const char* town = Find(b, L"\"name\":\"Тестовск\""), *fuel = Find(b, L"\"name\":\"Тест-АЗС (АЗС)\"");
     Check(town && fuel && town < fuel, "search: both found, the town before the station", b);
     free(b);
+
+    // the Russian names (the user 2026-12-13: abroad a Russian search found nothing): matched, and answered in Russian
+    // when asked in Russian (no lang=); the local ones else
+    b = Ask("/api/?q=%D0%BB%D0%B8%D0%BA%D0%B0&limit=7&lat=53.0&lon=50.0");   // лика: Līkā iela in Russian letters
+    Check(Has(b, L"\"name\":\"Лика иела\",\"street\":\"\",\"housenumber\":\"\",\"city\":\"Тестовск\""),
+          "search: a name in Russian letters", b);
+    free(b);
+    b = Ask("/api/?q=%D0%BB%D0%B8%D0%BA%D0%B0&limit=7&lat=53.0&lon=50.0&lang=en");
+    Check(Has(b, L"\"name\":\"Līkā iela\""), "search: a name in Russian letters - in English the local one", b);
+    free(b);
+    b = Ask("/api/?q=%D0%BF%D0%BE%D0%B4%D1%8A%D0%B5%D0%B7%D0%B4&limit=7&lat=53.0&lon=50.0");   // подъезд: its name:ru
+    Check(Has(b, L"\"name\":\"Подъезд\"") && !Has(b, L"Pievedceļš"), "search: name:ru", b);
+    free(b);
+    b = Ask("/api/?q=%D0%BF%D0%B8%D0%B5%D0%B2&limit=7&lat=53.0&lon=50.0");   // пиев: not its Russian name
+    Check(!b, "search: name:ru - not the local one in Russian letters", b);
+    free(b);
+    b = Ask("/reverse?lon=50.0105&lat=53.000&limit=1");
+    Check(Has(b, L"\"name\":\"Подъезд\",\"street\":\"\""), "reverse: the street's Russian name", b);
+    free(b);
+    b = Ask("/reverse?lon=50.0105&lat=53.000&limit=1&lang=en");
+    Check(Has(b, L"\"name\":\"Pievedceļš\",\"street\":\"\""), "reverse: in English the local name", b);
+    free(b);
+    OldIndexChecks();
 
     // the address of a point: the house within 80 m
     b = Ask("/reverse?lon=50.00212&lat=53.00012&limit=1");

@@ -1928,6 +1928,71 @@ static void TestCarWay()
     Check(kCarTrustM == 3000 && kCarBackM == 200 && kCarFreshMs == 3000 && kCarScaleM == 1000, "car way: the limits");
 }
 
+// The name drawn in the interface's language (VTileNameLang; the user 2026-12-13): a z10 city of a tile with these
+// names (keys[0] "class") in that language, drawn at data tile column col, equals one named want (column col + 8: out
+// of the first view; as its name:ru and name:en: drawn as it is).
+static bool NameDrawn(const char* lang, const char* const* keys, const char* const* vals, int n, const char* want,
+                      int col)
+{
+    static const char* kPlain[] = { "class", "name:ru", "name:en" };
+    const char* plain[] = { "city", want, want };
+    VTileNameLang(lang);
+    RECT whole = { 0, 0, 800, 480 };
+    Frame f[2];
+    for (int k = 0; k < 2; k++) {
+        Open(f[k]);
+        Pbw tile = { { 0 }, 0 };
+        Keyed l;
+        BeginKeys(l, "place", k ? kPlain : keys, k ? 3 : n);
+        unsigned int g[3];
+        Point(g, 128, 128);
+        AddVals(l, k ? plain : vals, 1, g, 3);
+        Bytes(tile, 3, l.w.b, l.w.n);
+        int x = col + k * 8;
+        MapRequest q = { SRC_OSM, 10, x, 300 };
+        Image ti = { 0 };
+        VTileRender(q, tile.b, tile.n, &ti);
+        ImageFree(&ti);
+        VLabelsDraw(f[k].dc, whole, 400, 240, x * 256.0 + 128, 300 * 256.0 + 128, 0, 10, NULL, 0);
+        GdiFlush();
+    }
+    bool same = Count(f[0], 360, 228, 440, 252, RGB565(255, 255, 255)) > 10 &&
+                !memcmp(f[0].bits, f[1].bits, 800 * 480 * 2);
+    Close(f[0]);
+    Close(f[1]);
+    return same;
+}
+
+static void NameChecks()
+{
+    static const char* kAll[] = { "class", "name", "name:ru", "name:en", "name:latin" };
+    static const char* kAllV[] = { "city", "Lokal", "Ruski", "Engl", "Latn" };
+    static const char* kNoRu[] = { "city", "Lokal", NULL, "Engl", "Latn" };
+    static const char* kNoEn[] = { "city", "Lokal", "Ruski", NULL, "Latn" };
+    static const char* kLocal[] = { "city", "Lokal", "Ruski", NULL, NULL };
+    Check(NameDrawn("", kAll, kAllV, 5, "Ruski", 600), "names, Russian: name:ru");
+    static const char* kGe[] = { "city", "\xE1\x83\x97\xE1\x83\x91\xE1\x83\x98", NULL, NULL, NULL };   // (თბი)
+    static const char* kJpEn[] = { "city", "\xE6\x9D\xB1\xE4\xBA\xAC", NULL, "Osaka", NULL };   // (東京)
+    static const char* kJpLatn[] = { "city", "\xE6\x9D\xB1\xE4\xBA\xAC", NULL, NULL, "Osaka" };
+    static const char* kJp[] = { "city", "\xE6\x9D\xB1\xE4\xBA\xAC", NULL, NULL, NULL };
+    Check(NameDrawn("", kAll, kNoRu, 5, "\xD0\x9B\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xBB", 620),
+          "names, Russian: no name:ru - the local one in Russian letters (Локал), not en / latin");
+    Check(NameDrawn("ru", kAll, kAllV, 5, "Ruski", 640), "names, \"ru\" as Russian");
+    Check(NameDrawn("en", kAll, kAllV, 5, "Engl", 660), "names, English: name:en");
+    Check(NameDrawn("en", kAll, kNoEn, 5, "Latn", 680), "names, English: no name:en - name:latin");
+    Check(NameDrawn("en", kAll, kLocal, 5, "Lokal", 700), "names, English: neither - the local one, not name:ru");
+    Check(NameDrawn("en", kAll, kAllV, 5, "Engl", 600), "names, the language changed: the tile named anew");
+    Check(NameDrawn("", kAll, kAllV, 5, "Ruski", 660), "names, back to Russian: the tile named anew");
+    Check(NameDrawn("", kAll, kGe, 5, "\xD0\xA2\xD0\xB1\xD0\xB8", 720), "names, Russian: Georgian in Russian letters");
+    Check(NameDrawn("", kAll, kJpEn, 5, "\xD0\x9E\xD1\x81\xD0\xB0\xD0\xBA\xD0\xB0", 740),
+          "names, Russian: no table for the script - name:en in Russian letters");
+    Check(NameDrawn("", kAll, kJpLatn, 5, "\xD0\x9E\xD1\x81\xD0\xB0\xD0\xBA\xD0\xB0", 760),
+          "names, Russian: no table for the script - name:latin in Russian letters");
+    Check(NameDrawn("", kAll, kJp, 5, "\xE6\x9D\xB1\xE4\xBA\xAC", 780), "names, Russian: neither - the local one");
+    Check(NameDrawn("en", kAll, kGe, 5, "\xE1\x83\x97\xE1\x83\x91\xE1\x83\x98", 800),
+          "names, English: Georgian as it is");
+}
+
 int main()
 {
     TestRgb565To32();
@@ -2174,44 +2239,7 @@ int main()
     RouteCutChecks();
     RouteAheadChecks();
     ResumeChecks();
-    RECT whole = { 0, 0, 800, 480 };
-    // the Russian name when the tile has one (name:ru), else the local one: a frame named so equals one whose tile
-    // holds that text as its plain name
-    Frame r1, r2;
-    Open(r1);
-    Open(r2);
-    for (int k = 0; k < 2; k++) {
-        Pbw tile = { { 0 }, 0 }, l = { { 0 }, 0 };
-        Str(l, 1, "place");
-        Str(l, 3, "class");
-        Str(l, 3, "name");
-        Str(l, 3, "name:ru");
-        Str(l, 3, "capital");
-        Value(l, "city");
-        Value(l, k ? "Kiev" : "Kyiv");
-        Value(l, "Kiev");
-        Pbw c = { { 0 }, 0 };
-        Var(c, 5 << 3);
-        Var(c, 2);
-        Bytes(l, 4, c.b, c.n);
-        unsigned int tags[8] = { 0, 0, 1, 1, 2, 2, 3, 3 }, g[3];
-        Point(g, 128, 128);
-        Feature(l, tags, k ? 4 : 8, 1, g, 3);   // the second: only the class and the plain name "Kiev" - not a capital,
-        Bytes(tile, 3, l.b, l.n);              // shown at z10
-        MapRequest q = { SRC_OSM, 10, 600 + k, 300 };
-        Image ti = { 0 };
-        VTileRender(q, tile.b, tile.n, &ti);
-        ImageFree(&ti);
-        Frame& fr = k ? r2 : r1;
-        VLabelsDraw(fr.dc, whole, 400, 240, (600 + k) * 256.0 + 128, 300 * 256.0 + 128, 0, 10, NULL, 0);
-        GdiFlush();
-    }
-    bool same = true;   // around the name (the second view also sees the first tile, 256 px left)
-    for (int y = 220; y < 260; y++)
-        same = same && !memcmp(r1.bits + (479 - y) * 800 + 300, r2.bits + (479 - y) * 800 + 300, 200 * 2);
-    Check(Count(r1, 360, 228, 440, 252, white) > 10 && same, "the place's Russian name when it has one");
-    Close(r1);
-    Close(r2);
+    NameChecks();
 
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed;

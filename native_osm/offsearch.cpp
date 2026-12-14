@@ -5,6 +5,10 @@
 // so route.cpp reads them unchanged. The region: the one whose graph holds the point (OfflineDir). Names are matched by
 // their normalized form (lower case, ё = е, only letters and digits; make_search.py's norm()): every word of the
 // query begins a word of the name. A query's first word starting with a digit and the rest after it: the house.
+// The Russian names (the user 2026-12-13: abroad a Russian search found nothing): the index's 'OSMR' part after the
+// grid (make_search.py; an older index has none) - of the places, streets and places to go named otherwise their
+// Russian name (name:ru, else in Russian letters) and their settlement's: matched too, and answered when the request
+// is in Russian (Photon's path without lang=).
 
 #pragma pack(push, 1)
 struct SHead {
@@ -18,6 +22,7 @@ struct SPlace  { int lat, lon; DWORD name, norm, rank; };
 struct SStreet { int lat, lon; DWORD name, norm, city, first, count; };
 struct SHouse  { int lat, lon; DWORD street, number; };
 struct SPoi    { int lat, lon; DWORD name, norm, city, what, street, number; };
+struct SRu     { DWORD at, name, norm, city; };   // the row at's Russian names (0: its own)
 #pragma pack(pop)
 
 struct Index {
@@ -27,6 +32,8 @@ struct Index {
     SPlace*  places;
     SStreet* streets;
     SPoi*    pois;
+    SRu*     ru[3];   // of the places, streets, pois (by at); nru: their counts
+    DWORD    nru[3];
     OffFile  d;      // the parts above; the houses and their grid are read from its file
 };
 static Index s_x;
@@ -48,6 +55,38 @@ static bool ReadAt(DWORD off, void* to, DWORD bytes)
     return OffRead(s_x.d.file, off, to, bytes);
 }
 
+// The 'OSMR' part after the grid, when the index has one: its three tables in one part
+static void LoadRu()
+{
+    const SHead& h = s_x.h;
+    struct { char magic[4]; DWORD n[3]; } r;
+    DWORD at = h.off[5] + (h.gw * h.gh + 1 + h.items) * 4;
+    if (!ReadAt(at, &r, sizeof(r)) || memcmp(r.magic, "OSMR", 4))
+        return;
+    SRu* all = (SRu*)OffPart(&s_x.d, at + sizeof(r), (r.n[0] + r.n[1] + r.n[2]) * sizeof(SRu));
+    for (int t = 0; t < 3 && all; t++) {
+        s_x.ru[t] = all;
+        s_x.nru[t] = r.n[t];
+        all += r.n[t];
+    }
+}
+
+enum { RU_PLACES, RU_STREETS, RU_POIS };
+
+static const SRu* Ru(int table, DWORD at)   // row at's Russian names, NULL: none
+{
+    const SRu* r = s_x.ru[table];
+    DWORD lo = 0, hi = s_x.nru[table];
+    while (lo < hi) {
+        DWORD mid = (lo + hi) / 2;
+        if (r[mid].at < at)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo < s_x.nru[table] && r[lo].at == at ? &r[lo] : NULL;
+}
+
 // The index of the region at a point: loaded; false = none.
 static bool LoadDir(const wchar_t* dir)
 {
@@ -66,13 +105,15 @@ static bool LoadDir(const wchar_t* dir)
     s_x.places = (SPlace*)OffPart(&s_x.d, h.off[1], h.places * sizeof(SPlace));
     s_x.streets = (SStreet*)OffPart(&s_x.d, h.off[2], h.streets * sizeof(SStreet));
     s_x.pois = (SPoi*)OffPart(&s_x.d, h.off[4], h.pois * sizeof(SPoi));
+    LoadRu();
     if (s_x.d.bad) {
         Log("offsearch: cannot load %S", path);
         Unload();
         return false;
     }
     wcscpy(s_x.dir, dir);
-    Log("offsearch: %S: %lu places, %lu streets, %lu houses, %lu pois", path, h.places, h.streets, h.houses, h.pois);
+    Log("offsearch: %S: %lu places, %lu streets, %lu houses, %lu pois, %lu Russian names", path, h.places, h.streets,
+        h.houses, h.pois, s_x.nru[0] + s_x.nru[1] + s_x.nru[2]);
     return true;
 }
 
@@ -250,6 +291,12 @@ static bool MatchIn(const char* name, DWORD town, const Query& q)
     return named;
 }
 
+// The name with its town, or (when it has them) its Russian name with its town's Russian one
+static bool MatchRu(const char* norm, DWORD town, const SRu* r, const Query& q)
+{
+    return MatchIn(norm, town, q) || (r && MatchIn(r->norm ? S(r->norm) : norm, r->city ? r->city : town, q));
+}
+
 static void NormUtf8(const char* s, char* out, int cap)   // a house number from the index, as the query's
 {
     wchar_t w[64], n[64];
@@ -263,7 +310,8 @@ static void NormUtf8(const char* s, char* out, int cap)   // a house number from
 // ---------------------------------------------------------------- the answer (Photon's GeoJSON)
 
 enum { H_HOUSE, H_PLACE, H_STREET, H_POI };
-struct Hit { int kind, lat, lon; DWORD name, street, number, city, what; double score; };
+struct Hit { int kind, lat, lon; DWORD name, street, number, city, what; double score; const SRu* ru; };
+static bool s_wantRu;   // the answer in Russian (OfflineSearch: the request's)
 
 static double Km(int lat0, int lon0, int lat1, int lon1)
 {
@@ -304,21 +352,37 @@ static const char* S(DWORD off)
     return off < s_x.h.strBytes ? s_x.str + off : "";
 }
 
+static DWORD StreetName(DWORD i)   // street i's name (in Russian, when asked)
+{
+    const SRu* r = s_wantRu ? Ru(RU_STREETS, i) : NULL;
+    return r && r->name ? r->name : s_x.streets[i].name;
+}
+
+// The hit's name and town in Russian, when asked and it has them
+static void Russian(const Hit& h, DWORD* name, DWORD* city)
+{
+    const SRu* r = s_wantRu ? h.ru : NULL;
+    *name = r && r->name && h.kind != H_HOUSE ? r->name : h.name;
+    *city = r && r->city ? r->city : h.city;
+}
+
 static void PutHit(JBuf& o, const Hit& h)   // one feature
 {
+    DWORD nm, city;
+    Russian(h, &nm, &city);
     char t[96];
     _snprintf(t, sizeof(t), "{\"geometry\":{\"coordinates\":[%.6f,%.6f]},\"properties\":{", h.lon / 1e6, h.lat / 1e6);
     JPut(o, t);
     char name[200];
     if (h.kind == H_POI && h.what) {   // "Лукойл (АЗС)"
-        _snprintf(name, sizeof(name), "%s (%s)", S(h.name), S(h.what));
+        _snprintf(name, sizeof(name), "%s (%s)", S(nm), S(h.what));
         name[sizeof(name) - 1] = 0;
     } else
-        strncpy(name, S(h.name), sizeof(name) - 1), name[sizeof(name) - 1] = 0;
+        strncpy(name, S(nm), sizeof(name) - 1), name[sizeof(name) - 1] = 0;
     PutField(o, "name", name, false);
-    PutField(o, "street", h.street != 0xFFFFFFFF ? S(s_x.streets[h.street].name) : "", true);
+    PutField(o, "street", h.street != 0xFFFFFFFF ? S(StreetName(h.street)) : "", true);
     PutField(o, "housenumber", S(h.number), true);
-    PutField(o, "city", S(h.city), true);
+    PutField(o, "city", S(city), true);
     JPut(o, "}}");
 }
 
@@ -401,10 +465,12 @@ static void FindPlaces(const Query& q, int lat, int lon, Hit* hits, int* n)
         return;
     for (DWORD i = 0; i < s_x.h.places; i++) {
         const SPlace& p = s_x.places[i];
-        if (!Match(S(p.norm), q))
+        const SRu* r = Ru(RU_PLACES, i);
+        const char* ru = r && r->norm ? S(r->norm) : "";
+        if (!Match(S(p.norm), q) && !(*ru && Match(ru, q)))
             continue;
-        Hit x = { H_PLACE, p.lat, p.lon, p.name, 0xFFFFFFFF, 0, 0, 0, 0 };
-        bool exact = !strcmp(S(p.norm), q.all);
+        Hit x = { H_PLACE, p.lat, p.lon, p.name, 0xFFFFFFFF, 0, 0, 0, 0, r };
+        bool exact = !strcmp(S(p.norm), q.all) || !strcmp(ru, q.all);
         x.score = (exact ? -500 : 50) + (int)p.rank * 20 + Km(lat, lon, p.lat, p.lon) / 10;
         AddHit(hits, n, kHits, x);
     }
@@ -421,7 +487,7 @@ static bool FindHouse(const Query& q, DWORD i, double km, Hit* x)
             return false;
         NormUtf8(S(hs.number), num, sizeof(num));
         if (!strcmp(num, q.house)) {
-            Hit h = { H_HOUSE, hs.lat, hs.lon, 0, i, hs.number, s.city, 0, -1000 + km };
+            Hit h = { H_HOUSE, hs.lat, hs.lon, 0, i, hs.number, s.city, 0, -1000 + km, Ru(RU_STREETS, i) };
             *x = h;
             return true;
         }
@@ -433,10 +499,11 @@ static void FindStreets(const Query& q, int lat, int lon, Hit* hits, int* n)   /
 {
     for (DWORD i = 0; i < s_x.h.streets; i++) {
         const SStreet& s = s_x.streets[i];
-        if (!MatchIn(S(s.norm), s.city, q))
+        const SRu* r = Ru(RU_STREETS, i);
+        if (!MatchRu(S(s.norm), s.city, r, q))
             continue;
         double km = Km(lat, lon, s.lat, s.lon);
-        Hit x = { H_STREET, s.lat, s.lon, s.name, 0xFFFFFFFF, 0, s.city, 0, 100 + km };
+        Hit x = { H_STREET, s.lat, s.lon, s.name, 0xFFFFFFFF, 0, s.city, 0, 100 + km, r };
         if (q.house[0])
             FindHouse(q, i, km, &x);   // found: the house instead of its street
         AddHit(hits, n, kHits, x);
@@ -449,21 +516,26 @@ static void FindPois(const Query& q, int lat, int lon, Hit* hits, int* n)   // p
         const SPoi& p = s_x.pois[i];
         char what[64];
         NormUtf8(S(p.what), what, sizeof(what));
-        if (!MatchIn(S(p.norm), p.city, q) && !Match(what, q))
+        const SRu* r = Ru(RU_POIS, i);
+        if (!MatchRu(S(p.norm), p.city, r, q) && !Match(what, q))
             continue;
-        Hit x = { H_POI, p.lat, p.lon, p.name, p.street, p.number, p.city, p.what, 150 + Km(lat, lon, p.lat, p.lon) };
+        Hit x = { H_POI, p.lat, p.lon, p.name, p.street, p.number, p.city, p.what, 150 + Km(lat, lon, p.lat, p.lon), r };
         AddHit(hits, n, kHits, x);
     }
 }
 
 static const double kNone = 1e30;   // Search's best score when nothing found; under 0: an exact place or house
 
-static const SPlace* PlaceNamed(const char* word)   // the region's biggest settlement of that name, NULL: none
+// The region's biggest settlement of that name (its own or Russian), NULL: none
+static const SPlace* PlaceNamed(const char* word)
 {
     const SPlace* best = NULL;
-    for (DWORD i = 0; i < s_x.h.places; i++)
-        if (!strcmp(S(s_x.places[i].norm), word) && (!best || s_x.places[i].rank < best->rank))
+    for (DWORD i = 0; i < s_x.h.places; i++) {
+        const SRu* r = Ru(RU_PLACES, i);
+        bool named = !strcmp(S(s_x.places[i].norm), word) || (r && r->norm && !strcmp(S(r->norm), word));
+        if (named && (!best || s_x.places[i].rank < best->rank))
             best = &s_x.places[i];
+    }
     return best;
 }
 
@@ -554,7 +626,8 @@ static void HousesIn(DWORD from, DWORD to, int lat, int lon, Hit* best)   // the
             break;
         double km = Km(lat, lon, hs.lat, hs.lon);
         if (km < 0.08 && km < best->score) {
-            Hit x = { H_HOUSE, hs.lat, hs.lon, 0, hs.street, hs.number, s_x.streets[hs.street].city, 0, km };
+            Hit x = { H_HOUSE, hs.lat, hs.lon, 0, hs.street, hs.number, s_x.streets[hs.street].city, 0, km,
+                      Ru(RU_STREETS, hs.street) };
             *best = x;
         }
     }
@@ -572,10 +645,10 @@ static void HouseNear(int lat, int lon, Hit* best)   // the nearest house within
 }
 
 // A street or a settlement km away as the point's address: best when nearer than it.
-static void Nearer(Hit* best, int kind, int lat, int lon, DWORD name, DWORD city, double km)
+static void Nearer(Hit* best, int kind, int lat, int lon, DWORD name, DWORD city, double km, const SRu* ru)
 {
     if (km < best->score) {
-        Hit x = { kind, lat, lon, name, 0xFFFFFFFF, 0, city, 0, km };
+        Hit x = { kind, lat, lon, name, 0xFFFFFFFF, 0, city, 0, km, ru };
         *best = x;
     }
 }
@@ -589,7 +662,7 @@ static void RoadNear(int lat, int lon, Hit* best)
     for (DWORD i = 0; i < s_x.h.streets; i++) {
         const SStreet& s = s_x.streets[i];
         if (!strcmp(S(s.name), road))
-            Nearer(best, H_STREET, lat, lon, s.name, s.city, Km(lat, lon, s.lat, s.lon));
+            Nearer(best, H_STREET, lat, lon, s.name, s.city, Km(lat, lon, s.lat, s.lon), Ru(RU_STREETS, i));
     }
 }
 
@@ -599,7 +672,7 @@ static void PlaceNear(int lat, int lon, Hit* best)   // the nearest settlement (
         const SPlace& p = s_x.places[i];
         double km = Km(lat, lon, p.lat, p.lon);
         if (p.rank <= 3 && km < 5)
-            Nearer(best, H_PLACE, lat, lon, p.name, 0, km);
+            Nearer(best, H_PLACE, lat, lon, p.name, 0, km, Ru(RU_PLACES, i));
     }
 }
 
@@ -664,6 +737,7 @@ bool OfflineSearch(const char* path, char** body, int* len)
     OffUseScope use;
     DWORD t0 = GetTickCount();
     bool rev = !strncmp(path, "/reverse", 8);
+    s_wantRu = !strstr(path, "lang=");
     double lat = Arg(path, rev ? "?lon=" : "&lat=", 0), lon = 0;
     if (rev) {
         lon = lat;

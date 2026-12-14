@@ -18,6 +18,8 @@ struct ApiJob { int kind; bool https; DWORD seq; char host[64]; char path[1024];
 static ApiJob           s_api[4];
 static int              s_nApi;
 static DWORD            s_apiSeq;
+static DWORD            s_nominatimTick;   // Nominatim's last request (geocode.h GeoPaceMs; the download thread's)
+static bool             s_nominatimSent;
 
 const wchar_t* NetErrorText(int err)
 {
@@ -361,6 +363,11 @@ static DWORD WINAPI NetThread(LPVOID)
                     strcpy(path, job.path);
                     if (noToll)   // (FOSSGIS: "Exclude flag combination is not supported" - the route as it is)
                         memmove(path + (noToll - job.path), noToll + 13, strlen(noToll + 13) + 1);
+                    if (job.kind == API_SEARCH_RU || job.kind == API_REVERSE_RU) {   // Nominatim: a second apart
+                        Sleep(GeoPaceMs(GetTickCount(), s_nominatimTick, s_nominatimSent));
+                        s_nominatimTick = GetTickCount();
+                        s_nominatimSent = true;
+                    }
                     ar->err = HttpGet(job.host, job.https, path, (unsigned char**)&ar->body, &ar->len,
                                       &ar->httpStatus);
                     char* trunk = NULL;   // OSRM did not answer (no internet): over the trunk roads (4b), if there
@@ -433,7 +440,7 @@ DWORD NetApi(int kind, const char* host, bool https, const char* path)
 {
     EnterCriticalSection(&s_cs);
     int i = 0;
-    while (i < s_nApi && (s_api[i].kind != kind || kind == API_REVERSE))
+    while (i < s_nApi && (s_api[i].kind != kind || kind == API_REVERSE || kind == API_REVERSE_RU))
         i++;
     if (i == s_nApi) {
         if (s_nApi < 4)

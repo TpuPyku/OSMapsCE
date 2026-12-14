@@ -167,8 +167,9 @@ void  NetStop();
 const wchar_t* NetErrorText(int err);
 void  CachePath(wchar_t* out, const MapRequest& r);
 // One search / route request besides the tiles (GET, the answer's body as text); a newer one replaces a
-// waiting one, it goes before the tiles.
-enum { API_SEARCH = 1, API_ROUTE, API_REVERSE };
+// waiting one, it goes before the tiles. API_SEARCH, API_REVERSE: Photon's (the region's offline index first);
+// the _RU ones: Nominatim's in Russian (geocode.h), never offline.
+enum { API_SEARCH = 1, API_ROUTE, API_REVERSE, API_SEARCH_RU, API_REVERSE_RU };
 struct ApiResult {
     int    kind;
     DWORD  seq;
@@ -279,8 +280,8 @@ void  JPut(JBuf& b, const char* s, int n = -1);
 void  JPutf(JBuf& b, const char* fmt, ...);
 void  JPutStr(JBuf& b, const char* s, int n);       // a JSON string: quoted, escaped, control characters left out
 
-// route.cpp - search (Photon) and the route (OSRM) with its guidance; OSM data, public servers
-struct SearchHit { wchar_t name[80], sub[96]; double lon, lat; };
+// route.cpp - search (Photon, Nominatim) and the route (OSRM) with its guidance; OSM data, public servers
+#include "geocode.h"   // SearchHit
 enum { SEARCH_IDLE, SEARCH_BUSY, SEARCH_DONE, SEARCH_FAIL };
 enum { ROUTE_NONE, ROUTE_BUSY, ROUTE_ON, ROUTE_FAIL, ROUTE_ARRIVED };
 struct RouteInfo {
@@ -354,6 +355,10 @@ bool OnApiResult(ApiResult* r);     // frees it; true = redraw
 #define VEC_MAXZ  14        // OpenFreeMap's deepest: z15 and up are parts of the z14 tile drawn larger
 #define VEC_PACKZ 15        // a region's pack's deepest (Protomaps' z15: the house numbers, the car parks)
 void       VTileInit();     // before the download thread starts
+// The names drawn in the interface's language (lang.h LangCode: "" Russian): name:<code>, then name:latin (name:en),
+// then the local name; Russian: no name:ru - the local name in Russian letters (translit.h RuName). The tiles
+// parsed and their labels dropped: the base map to be drawn again.
+void       VTileNameLang(const char* code);
 MapRequest VTileData(const MapRequest& r);   // the data tile (VEC_ZBASE + z) a shown tile is drawn from
 MapRequest VTileDataAt(const MapRequest& r, int maxz);   // ... with data tiles up to zoom maxz (a pack: VEC_PACKZ)
 bool       VTileRender(const MapRequest& r, const unsigned char* data, int len, Image* out);   // data NULL: parsed already
