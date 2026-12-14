@@ -7,7 +7,7 @@ OSMapsCE is a navigation app on [OpenStreetMap](https://www.openstreetmap.org) m
 addresses, lays a route and guides you along it by voice. Search, routes and the vector map also work without internet
 access once you download region maps. The app is free.
 
-The version is shown in "Настройки → О программе" (Settings → About). The number looks like `2.3.YYMMDD`: the end is
+The version is shown in "Настройки → О программе" (Settings → About). The number looks like `2.4.YYMMDD`: the end is
 the build date.
 
 | Day | Night, 3D view | Route: traffic on the route |
