@@ -1,0 +1,38 @@
+# The Russian name of a place without name:ru (translit.py ru_name, OSMapsCE's translit.cpp RuName): both check these.
+# local<TAB>latin (name:latin / name:en, may be empty)<TAB>the Russian name
+Москва		Москва
+вулиця Хрещатик	Khreshchatyk Street	вулиця Хрещатик
+2-й тупик		2-й тупик
+თბილისი	Tbilisi	Тбилиси
+მიხეილ ჯავახიშვილის ქუჩა	Mikheil Javakhishvili Street	Михеил Джавахишвилис Куча
+ძველი თბილისი		Дзвели Тбилиси
+Երևան	Yerevan	Ереван
+Ոսկե		Воске
+Մաշտոցի պողոտա	Mashtots Avenue	Маштоци погота
+Աբովյան		Абовян
+Մյուս		Мюс
+Աղբյուր		Агбюр
+Αθήνα	Athens	Афина
+Οδός Ερμού	Ermou	Одос Ерму
+Ντίνος Μπαλής		Динос Балис
+Άγγελος Καντούνη		Ангелос Кандуни
+Ευαγγελίστρια Αιόλου Ειρήνης		Евангелистриа Еолу Иринис
+Τσαλδάρη Τζαβέλλα		Цалдари Дзавелла
+Helsinki		Хелсинки
+Mannerheimintie		Маннерхейминтие
+Hämeentie		Хямеентие
+Espoo		Эспоо
+Kaisaniemi		Кайсаниеми
+Järvenpää		Ярвенпяя
+Straße		Страссе
+Łódź		Лодзь
+Shchukina Shevchenko Zhukova Khimki Tsvetnoy Sarayevo Aleksey		Щукина Шевченко Жукова Химки Цветной Сарайево Алексей
+Yalta Yugo Yolka		Ялта Юго Ёлка
+Cicero Quebec Black Philip Thomas Schwarz		Цицеро Квебек Блак Филип Томас Шварз
+ABC		АБК
+Öljy Äiti		Элйи Эити
+São Mañana	São Mañana	Сао Маньана
+東京	Tōkyō	Токио
+תל אביב	Tel Aviv	Тел Авив
+北京		北京
+القاهرة		القاهرة

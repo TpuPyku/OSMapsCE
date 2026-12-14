@@ -656,10 +656,16 @@ and English. Region names stay as they are in the OSM data.
 
 **Map names and the search follow the interface language.** This works in the "Оффлайн" (Offline) view: the vector
 map, from downloaded regions or OpenFreeMap. With the English interface the map shows English names, then names in
-Latin letters, then the local ones. With the Russian interface it shows Russian names, or the local one where there is
-no Russian name. The English search asks Photon in English. The Russian search asks Photon as before; when no Russian
+Latin letters, then the local ones. With the Russian interface it shows Russian names; where there is no Russian name
+it writes the local one in Russian letters: Latin, Georgian, Armenian and Greek by a table (Tbilisi → Тбилиси),
+Ukrainian and Belarusian names as they are, other scripts (Chinese, Arabic…) through the place's Latin name, or the
+local name when there is none. House numbers stay as they are. The English search asks Photon in English. The Russian
+search first asks the downloaded region: its search also knows the Russian names of places, streets and venues
+(`name:ru`, or the name in Russian letters). Without a downloaded region it asks Photon as before; when no Russian
 name comes back near you (abroad), the app also asks [Nominatim](https://nominatim.openstreetmap.org) in Russian and,
-when it finds something, lists its answers instead. A point's address works the same way. In the "Онлайн" (Online) view (OSM tiles) the labels
+when it finds something, lists its answers instead. A point's address works the same way. Nominatim is asked at most
+once a second, the same query is answered from memory, and it counts toward the same daily search limit. Regions
+built after this version came out have the Russian names in their search; update an older region in the loader. In the "Онлайн" (Online) view (OSM tiles) the labels
 are drawn into the tiles and always use the local language. Street names in route prompts are as in the OSM data.
 
 A new language is one file in the `Lang` folder next to the app. Copy `en.txt` as `<code>.txt` (for example, `de.txt`)

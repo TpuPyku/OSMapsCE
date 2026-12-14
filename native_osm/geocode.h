@@ -22,4 +22,13 @@ int  GeoParse(const char* body, SearchHit* hits, int max);
 // Nominatim to be asked after Photon's n hits: Russian on and none of them a Cyrillic name within kGeoNearM
 bool GeoAskNominatim(const char* lang, const SearchHit* hits, int n, double lon, double lat);
 
+// Nominatim's usage policy (operations.osmfoundation.org/policies/nominatim): at most a request a second - the
+// download thread waits GeoPaceMs before one (now, the last one's tick, sent: one was); the app's own User-Agent
+// (HTTP_USER_AGENT); the same question not asked again - its hits kept (kGeoCache questions, the oldest gives way)
+enum { kGeoPaceMs = 1000, kGeoCache = 8, kGeoCacheHits = 7 };
+DWORD GeoPaceMs(DWORD now, DWORD last, bool sent);
+void  GeoCachePut(const char* path, const SearchHit* hits, int n);
+bool  GeoCacheGet(const char* path, SearchHit* hits, int max, int* n);
+void  GeoCacheClear();
+
 #endif

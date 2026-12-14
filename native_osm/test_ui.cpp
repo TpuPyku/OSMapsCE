@@ -8,6 +8,7 @@
 #include "recent.h"
 #include "lanes.h"
 #include "geocode.h"
+#include "translit.h"
 
 static int s_failed, s_checks;
 
@@ -347,6 +348,53 @@ static SearchHit Hit(const wchar_t* name, double lon, double lat)
     return h;
 }
 
+// Nominatim's usage policy: at most a request a second; the same question not asked again (its answer kept)
+static void TestGeoPolicy()
+{
+    Check(GeoPaceMs(5000, 0, false) == 0, "geo pace: none sent yet - now");
+    Check(GeoPaceMs(5000, 4600, true) == 600, "geo pace: 400 ms after the last - 600 ms more");
+    Check(GeoPaceMs(5000, 4000, true) == 0 && GeoPaceMs(5000, 3000, true) == 0, "geo pace: a second or more after - now");
+    Check(GeoPaceMs(5000, 4999, true) == 999 && GeoPaceMs(5000, 5000, true) == 1000, "geo pace: just sent - a second");
+    Check(GeoPaceMs(100, 0xFFFFFF00u, true) == 644, "geo pace: the tick count wrapped");
+    Check(kGeoPaceMs == 1000, "geo pace: a second");
+    GeoCacheClear();
+    SearchHit h[7], got[7];
+    int n = -1;
+    Check(!GeoCacheGet("/search?q=a", got, 7, &n), "geo cache: empty - none");
+    h[0] = Hit(L"A", 1, 2);
+    h[1] = Hit(L"B", 3, 4);
+    GeoCachePut("/search?q=a", h, 2);
+    Check(GeoCacheGet("/search?q=a", got, 7, &n) && n == 2 && !wcscmp(got[1].name, L"B") && got[1].lat == 4,
+          "geo cache: the same question - its hits");
+    Check(GeoCacheGet("/search?q=a", got, 1, &n) && n == 1 && !wcscmp(got[0].name, L"A"), "geo cache: no more than max");
+    Check(!GeoCacheGet("/search?q=b", got, 7, &n), "geo cache: another question - none");
+    GeoCachePut("/search?q=none", h, 0);
+    Check(GeoCacheGet("/search?q=none", got, 7, &n) && n == 0, "geo cache: \"nothing found\" kept too");
+    char path[16];
+    for (int i = 0; i < kGeoCache; i++) {
+        sprintf(path, "/q=%d", i);
+        GeoCachePut(path, h, 1);
+    }
+    Check(!GeoCacheGet("/search?q=a", got, 7, &n) && GeoCacheGet("/q=0", got, 7, &n) &&
+          GeoCacheGet("/q=7", got, 7, &n), "geo cache: the oldest gives way");
+    GeoCachePut("/q=0", h + 1, 1);
+    Check(GeoCacheGet("/q=0", got, 7, &n) && n == 1 && !wcscmp(got[0].name, L"B"), "geo cache: asked again - renewed");
+    Check(kGeoCache == 8, "geo cache: 8 questions");
+    char longPath[400];
+    memset(longPath, 'x', 399);
+    longPath[399] = 0;
+    GeoCachePut(longPath, h, 1);
+    Check(!GeoCacheGet(longPath, got, 7, &n), "geo cache: a path past its room - not kept");
+    longPath[300] = 0;
+    GeoCachePut(longPath, h, 1);
+    Check(!GeoCacheGet(longPath, got, 7, &n), "geo cache: a path of 300 - not kept (its room 299 and the end)");
+    longPath[299] = 0;
+    GeoCachePut(longPath, h, 1);
+    Check(GeoCacheGet(longPath, got, 7, &n) && n == 1, "geo cache: a path of 299 - kept");
+    GeoCacheClear();
+    Check(!GeoCacheGet("/q=0", got, 7, &n), "geo cache: cleared");
+}
+
 static void TestGeoAsk()
 {
     SearchHit away[2] = { Hit(L"Руставели", 42.0, 44.0), Hit(L"Rustaveli", 44.8, 41.7) };
@@ -377,11 +425,84 @@ static void TestGeoAsk()
     Check(kGeoNearM == 50000, "geo: near is 50 km");
 }
 
+// The cases translit.py checks too (offline/test/translit_cases.txt: local<TAB>latin<TAB>the Russian name)
+static void TestTranslitCases()
+{
+    FILE* f = fopen("..\\offline\\test\\translit_cases.txt", "rb");
+    Check(f != NULL, "translit: the cases' file");
+    if (!f)
+        return;
+    char line[512];
+    int n = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (line[0] == '#' || line[0] == '\n')
+            continue;
+        wchar_t w[512], out[128];
+        w[MultiByteToWideChar(CP_UTF8, 0, line, -1, w, 511)] = 0;
+        wchar_t* latin = wcschr(w, L'\t');
+        wchar_t* want = latin ? wcschr(latin + 1, L'\t') : NULL;
+        Check(want != NULL, "translit: a case's three columns");
+        if (!want)
+            break;
+        *latin++ = 0;
+        *want++ = 0;
+        want[wcscspn(want, L"\r\n")] = 0;
+        RuName(w, latin, out, 128);
+        char what[600];
+        _snprintf(what, sizeof(what), "translit: %s", line);
+        what[sizeof(what) - 1] = 0;
+        Check(!wcscmp(out, want), what);
+        n++;
+    }
+    fclose(f);
+    Check(n > 30, "translit: all the cases read");
+}
+
+static void TestTranslit()
+{
+    static const int kFold[][2] = { { 'A', 'a' }, { 'Z', 'z' }, { 0xC0, 0xE0 }, { 0xDE, 0xFE }, { 0xD7, 0xD7 },
+        { 0x100, 0x101 }, { 0x137, 0x137 }, { 0x139, 0x13A }, { 0x148, 0x148 }, { 0x14A, 0x14B }, { 0x179, 0x17A },
+        { 0x17D, 0x17E }, { 0x218, 0x219 }, { 0x21A, 0x21B }, { 0x130, 'i' }, { 0x178, 0xFF }, { 0x391, 0x3B1 },
+        { 0x3A9, 0x3C9 }, { 0x3A2, 0x3A2 }, { 0x3AB, 0x3CB }, { 0x386, 0x3AC }, { 0x38F, 0x3CE }, { 0x531, 0x561 },
+        { 0x556, 0x586 }, { 0x1C90, 0x10D0 }, { 0x1CBA, 0x10FA }, { 0x400, 0x450 }, { 0x40F, 0x45F },
+        { 0x410, 0x430 }, { 0x42F, 0x44F }, { 'a', 'a' }, { '@', '@' }, { 0x40, 0x40 }, { 0x5B, 0x5B },
+        { 0xBF, 0xBF }, { 0xDF, 0xDF }, { 0xFF, 0xFF }, { 0x138, 0x138 }, { 0x149, 0x149 }, { 0x17F, 0x17F },
+        { 0x217, 0x217 }, { 0x21C, 0x21C }, { 0x390, 0x390 }, { 0x3AC, 0x3AC }, { 0x530, 0x530 }, { 0x557, 0x557 },
+        { 0x1C8F, 0x1C8F }, { 0x1CBB, 0x1CBB }, { 0x3FF, 0x3FF }, { 0x430, 0x430 }, { 0 } };
+    for (int i = 0; kFold[i][0]; i++) {
+        char what[64];
+        _snprintf(what, sizeof(what), "translit: the small form of U+%04X", kFold[i][0]);
+        what[sizeof(what) - 1] = 0;
+        Check(TrFold(kFold[i][0]) == kFold[i][1], what);
+    }
+    wchar_t out[16];
+    Check(Translit(L"Shchukina", out, 4) == 3 && !wcscmp(out, L"\x0429\x0443\x043A"), "translit: cut to its room");
+    Check(Translit(L"x", out, 2) == 1 && out[0] == 0x043A, "translit: a piece cut to its room");
+    Check(Translit(L"", out, 16) == 0 && !out[0], "translit: nothing");
+    Check(Translit(L"12345", out, 3) == 2 && !wcscmp(out, L"12"), "translit: as it is, cut to its room");
+    Check(Translit(L"\x0451\x045F\x0430", out, 16) == 3 && !wcscmp(out, L"\x0451\x045F\x0430"), "translit: Cyrillic as it is");
+    Check(Translit(L"Meri meri", out, 16) == 9 && !wcscmp(out, L"\x041C\x0435\x0440\x0438 \x043C\x0435\x0440\x0438"),
+          "translit: a capital's piece capital, a small one small");
+    Check(Translit(L"\x0401" L"e", out, 16) == 2 && out[1] == 0x0435, "translit: after a Cyrillic letter not a word's start");
+    Check(Translit(L"\x10D0\x10D0 \x10D0", out, 16) == 4 && !wcscmp(out, L"\x0410\x0430 \x0410"),
+          "translit: Georgian capital at a word's start");
+    Check(RuName(L"\x5317\x4EAC", NULL, out, 16) == 2 && !wcscmp(out, L"\x5317\x4EAC"), "translit: no Latin name: as it is");
+    Check(RuName(L"\x5317\x4EAC", L"", out, 16) == 2 && !wcscmp(out, L"\x5317\x4EAC"), "translit: an empty Latin name: as it is");
+    Check(RuName(L"\x5317\x4EAC", NULL, out, 2) == 1 && out[0] == 0x5317 && !out[1], "translit: as it is, cut to its room");
+    Check(RuName(L"\x2014\x0250", L"b", out, 16) == 1, "translit: U+0250 not a script with a table");
+    Check(RuName(L"\x2014\x024F", L"b", out, 16) == 2, "translit: U+024F a Latin letter, U+2014 a sign");
+    Check(RuName(L"\x036F\x0590\x10A0\x1C8F\x1CC0\x1FFF\x2070", L"b", out, 16) == 1, "translit: past the tables' scripts");
+    Check(RuName(L"\x0370\x058F\x10FF\x1C90\x1CBF\x2000\x206F", L"b", out, 16) == 7, "translit: the tables' scripts' ends");
+    TestTranslitCases();
+}
+
 int main()
 {
     TestGeoPaths();
     TestGeoParse();
     TestGeoAsk();
+    TestGeoPolicy();
+    TestTranslit();
     TestRecent();
     TestStart();
     TestSegPick();

@@ -1929,13 +1929,13 @@ static void TestCarWay()
 }
 
 // The name drawn in the interface's language (VTileNameLang; the user 2026-12-13): a z10 city of a tile with these
-// names (keys[0] "class") in that language, drawn at data tile column col, equals one whose only name is want (column
-// col + 8: out of the first view).
+// names (keys[0] "class") in that language, drawn at data tile column col, equals one named want (column col + 8: out
+// of the first view; as its name:ru and name:en: drawn as it is).
 static bool NameDrawn(const char* lang, const char* const* keys, const char* const* vals, int n, const char* want,
                       int col)
 {
-    static const char* kPlain[] = { "class", "name" };
-    const char* plain[] = { "city", want };
+    static const char* kPlain[] = { "class", "name:ru", "name:en" };
+    const char* plain[] = { "city", want, want };
     VTileNameLang(lang);
     RECT whole = { 0, 0, 800, 480 };
     Frame f[2];
@@ -1943,7 +1943,7 @@ static bool NameDrawn(const char* lang, const char* const* keys, const char* con
         Open(f[k]);
         Pbw tile = { { 0 }, 0 };
         Keyed l;
-        BeginKeys(l, "place", k ? kPlain : keys, k ? 2 : n);
+        BeginKeys(l, "place", k ? kPlain : keys, k ? 3 : n);
         unsigned int g[3];
         Point(g, 128, 128);
         AddVals(l, k ? plain : vals, 1, g, 3);
@@ -1971,13 +1971,26 @@ static void NameChecks()
     static const char* kNoEn[] = { "city", "Lokal", "Ruski", NULL, "Latn" };
     static const char* kLocal[] = { "city", "Lokal", "Ruski", NULL, NULL };
     Check(NameDrawn("", kAll, kAllV, 5, "Ruski", 600), "names, Russian: name:ru");
-    Check(NameDrawn("", kAll, kNoRu, 5, "Lokal", 620), "names, Russian: no name:ru - the local one, not en / latin");
+    static const char* kGe[] = { "city", "\xE1\x83\x97\xE1\x83\x91\xE1\x83\x98", NULL, NULL, NULL };   // (თბი)
+    static const char* kJpEn[] = { "city", "\xE6\x9D\xB1\xE4\xBA\xAC", NULL, "Osaka", NULL };   // (東京)
+    static const char* kJpLatn[] = { "city", "\xE6\x9D\xB1\xE4\xBA\xAC", NULL, NULL, "Osaka" };
+    static const char* kJp[] = { "city", "\xE6\x9D\xB1\xE4\xBA\xAC", NULL, NULL, NULL };
+    Check(NameDrawn("", kAll, kNoRu, 5, "\xD0\x9B\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xBB", 620),
+          "names, Russian: no name:ru - the local one in Russian letters (Локал), not en / latin");
     Check(NameDrawn("ru", kAll, kAllV, 5, "Ruski", 640), "names, \"ru\" as Russian");
     Check(NameDrawn("en", kAll, kAllV, 5, "Engl", 660), "names, English: name:en");
     Check(NameDrawn("en", kAll, kNoEn, 5, "Latn", 680), "names, English: no name:en - name:latin");
     Check(NameDrawn("en", kAll, kLocal, 5, "Lokal", 700), "names, English: neither - the local one, not name:ru");
     Check(NameDrawn("en", kAll, kAllV, 5, "Engl", 600), "names, the language changed: the tile named anew");
     Check(NameDrawn("", kAll, kAllV, 5, "Ruski", 660), "names, back to Russian: the tile named anew");
+    Check(NameDrawn("", kAll, kGe, 5, "\xD0\xA2\xD0\xB1\xD0\xB8", 720), "names, Russian: Georgian in Russian letters");
+    Check(NameDrawn("", kAll, kJpEn, 5, "\xD0\x9E\xD1\x81\xD0\xB0\xD0\xBA\xD0\xB0", 740),
+          "names, Russian: no table for the script - name:en in Russian letters");
+    Check(NameDrawn("", kAll, kJpLatn, 5, "\xD0\x9E\xD1\x81\xD0\xB0\xD0\xBA\xD0\xB0", 760),
+          "names, Russian: no table for the script - name:latin in Russian letters");
+    Check(NameDrawn("", kAll, kJp, 5, "\xE6\x9D\xB1\xE4\xBA\xAC", 780), "names, Russian: neither - the local one");
+    Check(NameDrawn("en", kAll, kGe, 5, "\xE1\x83\x97\xE1\x83\x91\xE1\x83\x98", 800),
+          "names, English: Georgian as it is");
 }
 
 int main()

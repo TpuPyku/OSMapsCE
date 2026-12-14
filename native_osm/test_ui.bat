@@ -12,7 +12,7 @@ cd /d "%~dp0"
 if not exist obj mkdir obj
 set OPT=/O2
 if "%COVER%"=="1" set OPT=/Od /Zi
-"%VC%\bin\cl.exe" /nologo %OPT% /W3 /MT /TP test_ui.cpp lang.cpp geocode.cpp segpick.cpp lanes.cpp "%CORE%\vjson.cpp" /Foobj\ /Fdobj\ /Feobj\test_ui.exe ^
+"%VC%\bin\cl.exe" /nologo %OPT% /W3 /MT /TP test_ui.cpp lang.cpp geocode.cpp translit.cpp segpick.cpp lanes.cpp "%CORE%\vjson.cpp" /Foobj\ /Fdobj\ /Feobj\test_ui.exe ^
   /DUNICODE /D_UNICODE /DWIN32 /D_CRT_SECURE_NO_WARNINGS /I"%CORE%" /I"%VC%\include" /I"%VC%\PlatformSDK\Include" ^
   /link /DEBUG /LIBPATH:"%VC%\lib" /LIBPATH:"%VC%\PlatformSDK\Lib" kernel32.lib >obj\build_ui.log || (type obj\build_ui.log & exit /b 1)
 if "%1"=="build" exit /b 0

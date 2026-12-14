@@ -1,4 +1,5 @@
 #include "yamaps.h"
+#include "translit.h"
 
 // Vector map tiles (2026-10-27, after VTileTest on the unit): OpenMapTiles vector tiles from OpenFreeMap (Mapbox Vector
 // Tile = protobuf, no key, z0-14) drawn into the same 256 x 256 RGB565 tiles the raster map uses - the mosaic, the
@@ -262,17 +263,20 @@ static const KindRow* Row(const Pb& layer, const Pb& cls, const Pb& detail, int 
 
 // The names in the interface's language (VTileNameLang; the user 2026-12-13: abroad the local ones could be neither
 // read nor searched): the first choice name:<language>, the second (not Russian) name:latin - OpenMapTiles' name in
-// Latin letters; Russian has no second choice (the first again). Neither: the local name.
-static char s_nameKeys[2][16] = { "name:ru", "name:ru" };
+// Latin letters - or name:en (Protomaps has no name:latin). Neither: the local name. Russian: no name:ru - the local
+// name in Russian letters, or (a script without a table) the Latin one in them (translit.h RuName; the user: the map
+// fully Russian).
+static char s_nameKey[16] = "name:ru";
+static bool s_nameRu = true;
 
 // The tags read: a feature's class (Protomaps: "kind", its finer "kind_detail"), its name and the two in the
 // interface's language (when there is one: "Киев", not "Київ"), a house number (its own key), a bridge or tunnel
 // (OpenMapTiles' "brunnel") - strings; a place's rank, capital level and population, Protomaps' is_bridge, is_tunnel,
 // OpenMapTiles' layer (OSM's: a bridge's floor) - numbers (0: none)
-enum { T_CLASS, T_DETAIL, T_NAME, T_NAME1, T_NAME2, T_HOUSE, T_BRUNNEL, T_STRINGS, T_RANK = T_STRINGS, T_CAPITAL,
+enum { T_CLASS, T_DETAIL, T_NAME, T_NAME1, T_NAME2, T_NAME3, T_HOUSE, T_BRUNNEL, T_STRINGS, T_RANK = T_STRINGS, T_CAPITAL,
        T_POPULATION, T_BRIDGE, T_TUNNEL, T_LAYER, T_COUNT };
 static const char* const kTagKeys[T_COUNT][2] = { { "class", "kind" }, { "kind_detail" }, { "name" },
-                                                   { s_nameKeys[0] }, { s_nameKeys[1] },
+                                                   { s_nameKey }, { "name:latin" }, { "name:en" },
                                                    { "housenumber", "addr_housenumber" }, { "brunnel" }, { "rank" },
                                                    { "capital" }, { "population" }, { "is_bridge" }, { "is_tunnel" },
                                                    { "layer" } };
@@ -402,7 +406,9 @@ static void ReadTags(Pb tags, const LayerHead& h, Tags& t)
             else if ((int)k == h.key[tag])
                 t.n[tag - T_STRINGS] = s_nums[v];
     }
-    if (t.s[T_NAME2].p)
+    if (!t.s[T_NAME2].p)
+        t.s[T_NAME2] = t.s[T_NAME3];
+    if (t.s[T_NAME2].p && !s_nameRu)
         t.s[T_NAME] = t.s[T_NAME2];
     if (t.s[T_NAME1].p)
         t.s[T_NAME] = t.s[T_NAME1];
@@ -504,31 +510,42 @@ void NoYo(wchar_t* s)
         *s = *s == 0x401 ? 0x415 : *s == 0x451 ? 0x435 : *s;
 }
 
-static void AddName(VTile& t, Feat& ft, const Pb& nm)   // UTF-8 -> the tile's names, with its terminating 0
+static bool Wide(const Pb& s, wchar_t* w)   // UTF-8 (none: "") -> w[64]
 {
-    wchar_t w[64];
     char u[128];
-    int n = (int)(nm.end - nm.p);
+    int n = (int)(s.end - s.p);
     n = n > 127 ? 127 : n;
-    memcpy(u, nm.p, n);
+    memcpy(u, s.p, n);
     u[n] = 0;
-    if (MultiByteToWideChar(CP_UTF8, 0, u, -1, w, 64)) {
-        w[63] = 0;
-        if (g_noYo)
-            NoYo(w);
-        ft.name = t.nnames;
-        for (int i = 0; i == 0 || w[i - 1]; i++)
-            Push(t.names, t.nnames, t.ncap, w[i]);
+    w[63] = 0;
+    return MultiByteToWideChar(CP_UTF8, 0, u, -1, w, 64) != 0;
+}
+
+// The name -> the tile's names, with its terminating 0; latin: Russian letters wanted (translit.h RuName), with this
+// Latin name (none: its p NULL); NULL: as it is
+static void AddName(VTile& t, Feat& ft, const Pb& nm, const Pb* latin)
+{
+    wchar_t w[64], l[64], r[64];
+    if (!Wide(nm, w))
+        return;
+    if (latin && Wide(*latin, l)) {
+        RuName(w, l, r, 64);
+        memcpy(w, r, sizeof(w));
     }
+    if (g_noYo)
+        NoYo(w);
+    ft.name = t.nnames;
+    for (int i = 0; i == 0 || w[i - 1]; i++)
+        Push(t.names, t.nnames, t.ncap, w[i]);
 }
 
 // The feature's name (a sign without one: an empty one); false = a street or house number without a name: dropped.
-static bool Named(VTile& t, Feat& ft, int kind, const Pb& nm)
+static bool Named(VTile& t, Feat& ft, int kind, const Pb& nm, const Pb* latin)
 {
     if (kind < K_PLACE)
         return true;
     if (nm.p)
-        AddName(t, ft, nm);
+        AddName(t, ft, nm, latin);
     else if (kind >= K_FUEL) {
         ft.name = t.nnames;
         Push(t.names, t.nnames, t.ncap, (wchar_t)0);
@@ -537,14 +554,14 @@ static bool Named(VTile& t, Feat& ft, int kind, const Pb& nm)
 }
 
 // A Protomaps road's street name: a feature of its own on the road's geometry (OpenMapTiles' transportation_name)
-static bool StreetName(VTile& t, const Feat& road, const KindRow& row, const Pb& nm)
+static bool StreetName(VTile& t, const Feat& road, const KindRow& row, const Pb& nm, const Pb* latin)
 {
     if (!row.street)   // (no name: Named drops it)
         return true;
     Feat s = road;
     s.kind = K_ROADNAME;
     s.rank = (unsigned char)(row.street - 1);
-    return !Named(t, s, K_ROADNAME, nm) || Push(t.f, t.nf, t.fcap, s);
+    return !Named(t, s, K_ROADNAME, nm, latin) || Push(t.f, t.nf, t.fcap, s);
 }
 
 // One feature into the tile (or skipped); false = out of memory
@@ -571,9 +588,11 @@ static bool DecodeFeature(Pb f, const LayerHead& h, VTile& t)
     ft.level = (signed char)Level(tg);
     if (!DecodeGeometry(geom, t, ft))
         return false;
-    if (!ft.nparts || !Named(t, ft, row->kind, tg.s[row->kind == K_HOUSENUM ? T_HOUSE : T_NAME]))
+    const Pb* latin = s_nameRu && !tg.s[T_NAME1].p ? &tg.s[T_NAME2] : NULL;   // (Russian letters wanted)
+    bool house = row->kind == K_HOUSENUM;
+    if (!ft.nparts || !Named(t, ft, row->kind, tg.s[house ? T_HOUSE : T_NAME], house ? NULL : latin))
         return true;
-    return Push(t.f, t.nf, t.fcap, ft) && StreetName(t, ft, *row, tg.s[T_NAME]);
+    return Push(t.f, t.nf, t.fcap, ft) && StreetName(t, ft, *row, tg.s[T_NAME], latin);
 }
 
 static bool DecodeLayer(Pb b, VTile& t)
@@ -1236,9 +1255,8 @@ void VTileInit()   // before the download thread starts
 void VTileNameLang(const char* code)
 {
     EnterCriticalSection(&s_cs);
-    bool ru = !*code || !strcmp(code, "ru");
-    _snprintf(s_nameKeys[0], sizeof(s_nameKeys[0]), "name:%.10s", ru ? "ru" : code);
-    strcpy(s_nameKeys[1], ru ? s_nameKeys[0] : "name:latin");
+    s_nameRu = !*code || !strcmp(code, "ru");
+    _snprintf(s_nameKey, sizeof(s_nameKey), "name:%.10s", s_nameRu ? "ru" : code);
     for (int i = 0; i < kParsed; i++)   // (named in the language before)
         FreeParsed(s_parsed[i]);
     for (int i = 0; i < kLabelSets; i++)

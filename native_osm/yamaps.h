@@ -355,8 +355,9 @@ bool OnApiResult(ApiResult* r);     // frees it; true = redraw
 #define VEC_MAXZ  14        // OpenFreeMap's deepest: z15 and up are parts of the z14 tile drawn larger
 #define VEC_PACKZ 15        // a region's pack's deepest (Protomaps' z15: the house numbers, the car parks)
 void       VTileInit();     // before the download thread starts
-// The names drawn in the interface's language (lang.h LangCode: "" Russian): name:<code>, then (not Russian)
-// name:latin, then the local name. The tiles parsed and their labels dropped: the base map to be drawn again.
+// The names drawn in the interface's language (lang.h LangCode: "" Russian): name:<code>, then name:latin (name:en),
+// then the local name; Russian: no name:ru - the local name in Russian letters (translit.h RuName). The tiles
+// parsed and their labels dropped: the base map to be drawn again.
 void       VTileNameLang(const char* code);
 MapRequest VTileData(const MapRequest& r);   // the data tile (VEC_ZBASE + z) a shown tile is drawn from
 MapRequest VTileDataAt(const MapRequest& r, int maxz);   // ... with data tiles up to zoom maxz (a pack: VEC_PACKZ)

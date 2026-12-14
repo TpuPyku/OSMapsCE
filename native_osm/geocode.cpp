@@ -133,6 +133,61 @@ static bool Near(const SearchHit& h, double lon, double lat)   // within kGeoNea
     return dx * dx + dy * dy <= (double)kGeoNearM * kGeoNearM;
 }
 
+DWORD GeoPaceMs(DWORD now, DWORD last, bool sent)
+{
+    DWORD gone = now - last;   // (the tick count's wrap: unsigned)
+    return sent && gone < kGeoPaceMs ? kGeoPaceMs - gone : 0;
+}
+
+struct GeoCached { char path[300]; SearchHit hits[kGeoCacheHits]; int n; DWORD age; };
+static GeoCached s_cache[kGeoCache];
+static DWORD     s_cacheAge;   // the puts' count: the entry with the smallest the oldest
+
+static GeoCached* Cached(const char* path)
+{
+    for (int i = 0; i < kGeoCache; i++)
+        if (s_cache[i].age && !strcmp(s_cache[i].path, path))
+            return &s_cache[i];
+    return NULL;
+}
+
+static GeoCached* Oldest()
+{
+    GeoCached* e = &s_cache[0];
+    for (int i = 1; i < kGeoCache; i++)
+        if (s_cache[i].age < e->age)
+            e = &s_cache[i];
+    return e;
+}
+
+void GeoCachePut(const char* path, const SearchHit* hits, int n)
+{
+    if (strlen(path) >= sizeof(s_cache[0].path))
+        return;
+    GeoCached* e = Cached(path);
+    if (!e)
+        e = Oldest();
+    strcpy(e->path, path);
+    e->n = n < kGeoCacheHits ? n : kGeoCacheHits;
+    memcpy(e->hits, hits, e->n * sizeof(SearchHit));
+    e->age = ++s_cacheAge;
+}
+
+bool GeoCacheGet(const char* path, SearchHit* hits, int max, int* n)
+{
+    GeoCached* e = Cached(path);
+    if (!e)
+        return false;
+    *n = e->n < max ? e->n : max;
+    memcpy(hits, e->hits, *n * sizeof(SearchHit));
+    return true;
+}
+
+void GeoCacheClear()
+{
+    memset(s_cache, 0, sizeof(s_cache));   // (the ages go on counting: only their order matters)
+}
+
 bool GeoAskNominatim(const char* lang, const SearchHit* hits, int n, double lon, double lat)
 {
     if (*lang)

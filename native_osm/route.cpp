@@ -72,29 +72,51 @@ int SearchState() { return s_searchState; }
 int SearchCount() { return s_hitCount; }
 const SearchHit* SearchGet(int i) { return i >= 0 && i < s_hitCount ? &s_hits[i] : NULL; }
 
-// Photon's answer (or the offline index's); Russian with no Russian name near: Nominatim asked too
-static void OnSearch(const char* body)
+static void NominatimSearchPath(char* path, int cap)   // the search asked in Russian (the last query, its place)
 {
-    s_hitCount = GeoParse(body, s_hits, kMaxHits);
-    s_searchState = SEARCH_DONE;
-    if (!GeoAskNominatim(LangCode(), s_hits, s_hitCount, s_searchLon, s_searchLat) || !Budget())
-        return;
-    char path[900];
-    GeoSearchPath(GEO_NOMINATIM, s_searchQ, kMaxHits, s_searchLon, s_searchLat, "", path, sizeof(path));
-    s_searchSeq = NetApi(API_SEARCH_RU, kNominatim, true, path);
-    s_searchState = SEARCH_BUSY;
+    GeoSearchPath(GEO_NOMINATIM, s_searchQ, kMaxHits, s_searchLon, s_searchLat, "", path, cap);
 }
 
-// Nominatim's hits in place of Photon's; none (or it failed): Photon's answer stays
-static void OnSearchRu(const char* body)
+// Nominatim's hits in place of Photon's; none: Photon's answer stays
+static void UseRu(const SearchHit* ru, int n)
 {
-    SearchHit ru[kMaxHits];
-    int n = body ? GeoParse(body, ru, kMaxHits) : 0;
     if (n) {
         memcpy(s_hits, ru, n * sizeof(SearchHit));
         s_hitCount = n;
     }
     s_searchState = SEARCH_DONE;
+}
+
+// Photon's answer (or the offline index's); Russian with no Russian name near: Nominatim asked too (its answer to the
+// same question kept: geocode.h, its usage policy)
+static void OnSearch(const char* body)
+{
+    s_hitCount = GeoParse(body, s_hits, kMaxHits);
+    s_searchState = SEARCH_DONE;
+    if (!GeoAskNominatim(LangCode(), s_hits, s_hitCount, s_searchLon, s_searchLat))
+        return;
+    char path[900];
+    NominatimSearchPath(path, sizeof(path));
+    SearchHit ru[kMaxHits];
+    int n;
+    if (GeoCacheGet(path, ru, kMaxHits, &n))
+        UseRu(ru, n);
+    else if (Budget()) {
+        s_searchSeq = NetApi(API_SEARCH_RU, kNominatim, true, path);
+        s_searchState = SEARCH_BUSY;
+    }
+}
+
+static void OnSearchRu(const char* body)   // Nominatim's answer (NULL: it failed)
+{
+    SearchHit ru[kMaxHits];
+    int n = body ? GeoParse(body, ru, kMaxHits) : 0;
+    if (body) {
+        char path[900];
+        NominatimSearchPath(path, sizeof(path));
+        GeoCachePut(path, ru, n);
+    }
+    UseRu(ru, n);
 }
 
 // ---------------------------------------------------------------- route
@@ -375,13 +397,23 @@ static void OnReverse(const char* body, Lookup& l, bool ru)
 {
     SearchHit h;
     int n = GeoParse(body, &h, 1);
-    if (n)
-        NamedAt(h, l.lon, l.lat);
-    if (ru || !GeoAskNominatim(LangCode(), &h, n, l.lon, l.lat) || !Budget())
-        return;
     char path[160];
     GeoReversePath(GEO_NOMINATIM, l.lon, l.lat, "", path, sizeof(path));
-    l.seq = NetApi(API_REVERSE_RU, kNominatim, true, path);
+    if (ru)
+        GeoCachePut(path, &h, n);
+    SearchHit kept;
+    int nk;
+    if (!ru && GeoAskNominatim(LangCode(), &h, n, l.lon, l.lat)) {
+        if (!GeoCacheGet(path, &kept, 1, &nk)) {
+            if (Budget())
+                l.seq = NetApi(API_REVERSE_RU, kNominatim, true, path);
+        } else if (nk) {   // (asked before)
+            h = kept;
+            n = 1;
+        }
+    }
+    if (n)
+        NamedAt(h, l.lon, l.lat);
 }
 
 // Local metres around a latitude (the route's scale: an equirectangular plane is enough).
