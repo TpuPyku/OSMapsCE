@@ -24,6 +24,7 @@ import make_layers   # noqa: E402
 import make_parklines   # noqa: E402
 import make_region   # noqa: E402
 import make_search   # noqa: E402
+import translit      # noqa: E402
 import make_tiles    # noqa: E402
 import pmextract     # noqa: E402
 import release_regions   # noqa: E402
@@ -1146,6 +1147,50 @@ class Tools(unittest.TestCase):
                                                       # houses, places to go
         self.assertEqual(make_search.norm('Улица 22-го Партсъезда, ё'), 'улица 22 го партсъезда е')
 
+    def test_search_russian_names(self):
+        """The 'OSMR' part after the grid: the Russian names of those named otherwise (name:ru, else in Russian letters),
+        a settlement's for its streets and places to go; Russian names as the name: none."""
+        osm = os.path.join(self.tmp, 'ru.osm')
+        with open(osm, 'w', encoding='utf-8') as f:
+            f.write('<?xml version="1.0" encoding="UTF-8"?><osm version="0.6">'
+                    '<node id="1" lat="41.700" lon="44.800" version="1"><tag k="place" v="city"/>'
+                    '<tag k="name" v="\u10d7\u10d1\u10d8\u10da\u10d8\u10e1\u10d8"/><tag k="name:ru" v="\u0422\u0431\u0438\u043b\u0438\u0441\u0438"/></node>'
+                    '<node id="2" lat="41.000" lon="44.000" version="1"><tag k="place" v="village"/>'
+                    '<tag k="name" v="\u0421\u0435\u043b\u043e"/></node>'
+                    '<node id="3" lat="41.701" lon="44.801" version="1"><tag k="amenity" v="fuel"/>'
+                    '<tag k="name" v="Gulf"/></node>'
+                    '<node id="4" lat="41.000" lon="44.001" version="1"><tag k="amenity" v="fuel"/>'
+                    '<tag k="name" v="\u0410\u0417\u0421"/></node>'
+                    '<node id="5" lat="41.700" lon="44.802" version="1"/><node id="6" lat="41.702" lon="44.802" version="1"/>'
+                    '<way id="1" version="1"><nd ref="5"/><nd ref="6"/><tag k="highway" v="primary"/>'
+                    '<tag k="name" v="\u10d2\u10d6\u10d0"/></way>'
+                    '<way id="2" version="1"><nd ref="5"/><nd ref="6"/><tag k="highway" v="service"/>'
+                    '<tag k="name" v="Ok"/><tag k="name:ru" v="\u041e\u043a\u0435\u0439"/></way>'
+                    '</osm>')
+        out = os.path.join(self.tmp, 'search.idx')
+        make_search.build(osm, out)
+        data = read(out)
+        h = struct.unpack_from(make_search.HEADER, data, 0)
+        end = h[-1] + (h[7] * h[8] + 1 + h[12]) * 4
+        magic, np_, ns, no = struct.unpack_from('<4s3I', data, end)
+        rows = [struct.unpack_from('<4I', data, end + 16 + 16 * i) for i in range(np_ + ns + no)]
+        self.assertEqual((magic, np_, ns, no, len(data)), (b'OSMR', 1, 2, 1, end + 16 + 16 * 4))
+        strs = data[h[-6]:h[-6] + h[6]]
+
+        def s(o):
+            return strs[o:strs.index(b'\0', o)].decode('utf-8')
+
+        self.assertEqual([(i, s(a), s(b), s(c)) for i, a, b, c in rows], [
+            (0, '\u0422\u0431\u0438\u043b\u0438\u0441\u0438', '\u0442\u0431\u0438\u043b\u0438\u0441\u0438', ''),
+            (0, '\u0413\u0437\u0430', '\u0433\u0437\u0430', '\u0422\u0431\u0438\u043b\u0438\u0441\u0438'),
+            (1, '\u041e\u043a\u0435\u0439', '\u043e\u043a\u0435\u0439', '\u0422\u0431\u0438\u043b\u0438\u0441\u0438'),
+            (0, '\u0413\u0443\u043b\u0444', '\u0433\u0443\u043b\u0444', '\u0422\u0431\u0438\u043b\u0438\u0441\u0438')])
+        self.assertEqual(make_search.ru_of({'name': 'Kyiv', 'name:en': 'x'}), '\u041a\u0438\u0438\u0432')
+        self.assertEqual(make_search.ru_of({'name': '\u5317', 'name:latin': 'Bei', 'name:en': 'x'}), '\u0411\u0435\u0439')
+        self.assertEqual(make_search.ru_of({'name': '\u5317', 'name:en': 'Bei', 'int_name': 'x'}), '\u0411\u0435\u0439')
+        self.assertEqual(make_search.ru_of({'name': '\u5317', 'int_name': 'Bei'}), '\u0411\u0435\u0439')
+        self.assertEqual(make_search.ru_of({'name': '\u5317'}), '')
+
     def test_search_building_address(self):
         """A building's address (a way, not a node): its house at the building's centre."""
         osm = os.path.join(self.tmp, 'building.osm')
@@ -1425,6 +1470,69 @@ class Tools(unittest.TestCase):
                          release_regions.far('georgia'))
         for name in make_region.FAR:
             self.assertNotEqual(release_regions.title(name), name, name)
+
+
+class Translit(unittest.TestCase):
+    """translit.py: the Russian names of places without name:ru (the same cases translit.cpp checks)."""
+
+    def cases(self):
+        with open(os.path.join(HERE, 'translit_cases.txt'), encoding='utf-8') as f:
+            for line in f:
+                line = line.rstrip('\n')
+                if line and not line.startswith('#'):
+                    yield line.split('\t')
+
+    def test_cases(self):
+        n = 0
+        for local, latin, want in self.cases():
+            self.assertEqual(translit.ru_name(local, latin), want, local)
+            n += 1
+        self.assertGreater(n, 30)
+
+    def test_fold(self):
+        pairs = {'A': 'a', 'Z': 'z', '\u00c0': '\u00e0', '\u00de': '\u00fe', '\u00d7': '\u00d7', '\u0100': '\u0101',
+                 '\u0137': '\u0137', '\u0139': '\u013a', '\u0148': '\u0148', '\u014a': '\u014b', '\u0179': '\u017a',
+                 '\u017d': '\u017e', '\u0218': '\u0219', '\u021a': '\u021b', '\u0130': 'i', '\u0178': '\u00ff',
+                 '\u0391': '\u03b1', '\u03a9': '\u03c9', '\u03a2': '\u03a2', '\u03ab': '\u03cb', '\u0386': '\u03ac',
+                 '\u038f': '\u03ce', '\u0531': '\u0561', '\u0556': '\u0586', '\u1c90': '\u10d0', '\u1cba': '\u10fa',
+                 '\u0400': '\u0450', '\u040f': '\u045f', '\u0410': '\u0430', '\u042f': '\u044f', 'a': 'a', '@': '@'}
+        for c, want in pairs.items():
+            self.assertEqual(translit.fold(c), want, hex(ord(c)))
+
+    def test_upper1(self):
+        self.assertEqual(translit.upper1('\u0430\u0431'), '\u0410\u0431')
+        self.assertEqual(translit.upper1('\u044f'), '\u042f')
+        self.assertEqual(translit.upper1('\u0451'), '\u0401')
+        self.assertEqual(translit.upper1('\u045f'), '\u040f')
+        self.assertEqual(translit.upper1('1'), '1')
+
+    def test_bounds(self):
+        """The ranges' ends (the same checks as test_ui's)."""
+        self.assertEqual(translit.upper1('\u0430'), '\u0410')
+        self.assertEqual(translit.upper1('\u0450'), '\u0400')
+        self.assertEqual(translit.upper1('\u0460'), '\u0460')
+        self.assertEqual(translit.upper1('\u042f'), '\u042f')
+        self.assertTrue(translit.is_letter('\u0400') and translit.is_letter('\u052f'))
+        self.assertFalse(translit.is_letter('\u03ff') or translit.is_letter('\u0530') or translit.is_letter('1'))
+        for c in '\u10d0\u10ff\u1c90\u1cbf':
+            self.assertTrue(translit.georgian(c), hex(ord(c)))
+        for c in '\u10cf\u1100\u1c8f\u1cc0':
+            self.assertFalse(translit.georgian(c), hex(ord(c)))
+        self.assertEqual(translit.ru_name('\u0370\u03ff\u0400\u052f\u0530\u058f\u10a0\u10ff\u1c90\u1cbf\u2000\u206f\u024f', 'b'),
+                         translit.translit('\u0370\u03ff\u0400\u052f\u0530\u058f\u10a0\u10ff\u1c90\u1cbf\u2000\u206f\u024f'))
+        for c in '\u0250\u036f\u0590\u109f\u1100\u1c8f\u1cc0\u1fff\u2070':
+            self.assertEqual(translit.ru_name(c, 'b'), '\u0431', hex(ord(c)))
+        self.assertEqual(translit.c_string(' ~'), 'L" ~"')
+        self.assertEqual(translit.c_string('\x1f'), 'L"\\x001F"')
+        self.assertEqual(translit.c_string('\x7f'), 'L"\\x007F"')
+
+    def test_word_start(self):
+        self.assertEqual(translit.translit('Espoo-Eespoo'), '\u042d\u0441\u043f\u043e\u043e-\u042d\u0435\u0441\u043f\u043e\u043e')
+        self.assertEqual(translit.translit('meri'), '\u043c\u0435\u0440\u0438')
+
+    def test_inc_current(self):
+        with open(os.path.join(HERE, '..', '..', 'native_osm', 'translit.inc'), 'rb') as f:
+            self.assertEqual(f.read().decode('ascii'), translit.inc(), 'python translit.py ../native_osm/translit.inc')
 
 
 if __name__ == '__main__':

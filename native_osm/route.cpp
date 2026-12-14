@@ -4,7 +4,8 @@
 #include "segpick.h"
 #include "vroute.h"   // VestaCore: the line shared (GpsSim)
 
-// Search and route over OSM data on public servers (2026-10-26): Photon (komoot, HTTPS) finds places by text,
+// Search and route over OSM data on public servers (2026-10-26): Photon (komoot, HTTPS) finds places by text
+// (Russian abroad also Nominatim: geocode.h),
 // OSRM of FOSSGIS (routing.openstreetmap.de, plain HTTP) lays the car route. The user's choice was Valhalla, but
 // FOSSGIS's Valhalla and both OSRM servers speak TLS 1.3 only, BearSSL has 1.2 at most; FOSSGIS's OSRM answers
 // plain HTTP too. OSRM has no Russian text: the instructions are made here from the maneuver and the street.
@@ -13,6 +14,7 @@
 // for a while - a new route from here (not more often than kRerouteMs).
 
 static const char* kPhoton   = "photon.komoot.io";
+static const char* kNominatim = "nominatim.openstreetmap.org";   // Russian names abroad (geocode.h)
 static const char* kOsrm     = "routing.openstreetmap.de";   // its car profile: /routed-car
 static const int    kMaxHits      = 7;
 static const double kOffM         = 50;     // farther from the line than this ...
@@ -44,20 +46,23 @@ static int       s_searchState;
 static DWORD     s_searchSeq;
 static SearchHit s_hits[kMaxHits];
 static int       s_hitCount;
+static char      s_searchQ[600];           // the query asked (URL-encoded): Nominatim asked it again
+static double    s_searchLon, s_searchLat;  // near this
 
 void SearchStart(const wchar_t* q, double lon, double lat)
 {
-    char u[256], e[600], path[900];
+    char u[256], path[900];
     if (!WideCharToMultiByte(CP_UTF8, 0, q, -1, u, sizeof(u), NULL, NULL) || !u[0])
         return;
     if (!Budget()) {
         s_searchState = SEARCH_FAIL;
         return;
     }
-    UrlEncode(u, e, sizeof(e));
-    // near the car first (the bias), Russian names as they are in OSM (no lang: the local name)
-    _snprintf(path, sizeof(path), "/api/?q=%s&limit=%d&lat=%.5f&lon=%.5f", e, kMaxHits, lat, lon);
-    path[sizeof(path) - 1] = 0;
+    UrlEncode(u, s_searchQ, sizeof(s_searchQ));
+    s_searchLon = lon;
+    s_searchLat = lat;
+    // near the car first (the bias), in the interface's language (geocode.h)
+    GeoSearchPath(GEO_PHOTON, s_searchQ, kMaxHits, lon, lat, LangCode(), path, sizeof(path));
     s_searchSeq = NetApi(API_SEARCH, kPhoton, true, path);
     s_searchState = SEARCH_BUSY;
     s_hitCount = 0;
@@ -67,64 +72,51 @@ int SearchState() { return s_searchState; }
 int SearchCount() { return s_hitCount; }
 const SearchHit* SearchGet(int i) { return i >= 0 && i < s_hitCount ? &s_hits[i] : NULL; }
 
-static void Join(wchar_t* out, int cap, const wchar_t* s)
+static void NominatimSearchPath(char* path, int cap)   // the search asked in Russian (the last query, its place)
 {
-    if (!s[0])
-        return;
-    int n = (int)wcslen(out);
-    if (n)
-        _snwprintf(out + n, cap - n, L", %s", s);
-    else
-        _snwprintf(out, cap, L"%s", s);
-    out[cap - 1] = 0;
+    GeoSearchPath(GEO_NOMINATIM, s_searchQ, kMaxHits, s_searchLon, s_searchLat, "", path, cap);
 }
 
-static int ParseHits(const char* body, SearchHit* hits, int max)
+// Nominatim's hits in place of Photon's; none: Photon's answer stays
+static void UseRu(const SearchHit* ru, int n)
 {
-    int count = 0;
-    for (const char* f = JFirst(JKey(body, "features")); f && count < max; f = JNext(f)) {
-        const char* pr = JKey(f, "properties");
-        const char* c = JFirst(JKey(JKey(f, "geometry"), "coordinates"));
-        if (!pr || !c)
-            continue;
-        SearchHit& h = hits[count];
-        h.lon = JNum(c, 0);
-        h.lat = JNum(JNext(c), 0);
-        wchar_t name[80], street[80], house[24], city[64], state[64];
-        JWide(JKey(pr, "name"), name, 80);
-        JWide(JKey(pr, "street"), street, 80);
-        JWide(JKey(pr, "housenumber"), house, 24);
-        JWide(JKey(pr, "city"), city, 64);
-        JWide(JKey(pr, "state"), state, 64);
-        wchar_t addr[112] = L"";
-        if (street[0])
-            _snwprintf(addr, 112, house[0] ? L"%s, %s" : L"%s", street, house);
-        else if (house[0])
-            _snwprintf(addr, 112, L"%s", house);
-        addr[111] = 0;
-        // the line: the place's name, or its address; under it the rest of the address
-        h.sub[0] = 0;
-        if (name[0]) {
-            wcscpy(h.name, name);
-            Join(h.sub, 96, addr);
-        } else {
-            wcsncpy(h.name, addr[0] ? addr : city, 79);
-            h.name[79] = 0;
-        }
-        if (wcscmp(h.name, city))
-            Join(h.sub, 96, city);
-        if (!city[0] || wcscmp(city, state))
-            Join(h.sub, 96, state);
-        if (h.name[0])
-            count++;
+    if (n) {
+        memcpy(s_hits, ru, n * sizeof(SearchHit));
+        s_hitCount = n;
     }
-    return count;
+    s_searchState = SEARCH_DONE;
 }
 
+// Photon's answer (or the offline index's); Russian with no Russian name near: Nominatim asked too (its answer to the
+// same question kept: geocode.h, its usage policy)
 static void OnSearch(const char* body)
 {
-    s_hitCount = ParseHits(body, s_hits, kMaxHits);
+    s_hitCount = GeoParse(body, s_hits, kMaxHits);
     s_searchState = SEARCH_DONE;
+    if (!GeoAskNominatim(LangCode(), s_hits, s_hitCount, s_searchLon, s_searchLat))
+        return;
+    char path[900];
+    NominatimSearchPath(path, sizeof(path));
+    SearchHit ru[kMaxHits];
+    int n;
+    if (GeoCacheGet(path, ru, kMaxHits, &n))
+        UseRu(ru, n);
+    else if (Budget()) {
+        s_searchSeq = NetApi(API_SEARCH_RU, kNominatim, true, path);
+        s_searchState = SEARCH_BUSY;
+    }
+}
+
+static void OnSearchRu(const char* body)   // Nominatim's answer (NULL: it failed)
+{
+    SearchHit ru[kMaxHits];
+    int n = body ? GeoParse(body, ru, kMaxHits) : 0;
+    if (body) {
+        char path[900];
+        NominatimSearchPath(path, sizeof(path));
+        GeoCachePut(path, ru, n);
+    }
+    UseRu(ru, n);
 }
 
 // ---------------------------------------------------------------- route
@@ -354,7 +346,8 @@ void RouteClear()   // (the user's: the route off)
     s_sig++;
 }
 
-// ---- a place's name by its point (Photon's reverse): the editor shows an address, not the coordinates
+// ---- a place's name by its point (Photon's reverse; Russian abroad: Nominatim's): the editor shows an address, not
+// the coordinates
 struct Lookup { DWORD seq; double lon, lat; };
 static Lookup s_rev[4];   // the lookups under way, by their sequence numbers
 static int    s_revNext;
@@ -363,9 +356,8 @@ void PlaceLookup(const RoutePlace& p)
 {
     if (!Budget())
         return;
-    char path[120];
-    _snprintf(path, sizeof(path), "/reverse?lon=%.6f&lat=%.6f&limit=1", p.lon, p.lat);
-    path[sizeof(path) - 1] = 0;
+    char path[160];
+    GeoReversePath(GEO_PHOTON, p.lon, p.lat, LangCode(), path, sizeof(path));
     Lookup& l = s_rev[s_revNext];
     s_revNext = (s_revNext + 1) % 4;
     l.lon = p.lon;
@@ -384,11 +376,8 @@ bool PlaceNamed(double lon, double lat, SearchHit* h)
     return true;
 }
 
-static void OnReverse(const char* body, double lon, double lat)
+static void NamedAt(const SearchHit& h, double lon, double lat)   // the point's address found
 {
-    SearchHit h;
-    if (!ParseHits(body, &h, 1))
-        return;
     s_revHit = h;
     s_revHit.lon = lon;
     s_revHit.lat = lat;
@@ -400,6 +389,31 @@ static void OnReverse(const char* body, double lon, double lat)
             all[i]->name[79] = 0;
         }
     s_sig++;
+}
+
+// An address's answer: Photon's (or the offline index's) - Russian with no Russian name there: Nominatim's asked,
+// the lookup waits for it; Nominatim's (ru)
+static void OnReverse(const char* body, Lookup& l, bool ru)
+{
+    SearchHit h;
+    int n = GeoParse(body, &h, 1);
+    char path[160];
+    GeoReversePath(GEO_NOMINATIM, l.lon, l.lat, "", path, sizeof(path));
+    if (ru)
+        GeoCachePut(path, &h, n);
+    SearchHit kept;
+    int nk;
+    if (!ru && GeoAskNominatim(LangCode(), &h, n, l.lon, l.lat)) {
+        if (!GeoCacheGet(path, &kept, 1, &nk)) {
+            if (Budget())
+                l.seq = NetApi(API_REVERSE_RU, kNominatim, true, path);
+        } else if (nk) {   // (asked before)
+            h = kept;
+            n = 1;
+        }
+    }
+    if (n)
+        NamedAt(h, l.lon, l.lat);
 }
 
 // Local metres around a latitude (the route's scale: an equirectangular plane is enough).
@@ -667,12 +681,15 @@ bool OnApiResult(ApiResult* r)
         else
             s_searchState = SEARCH_FAIL;
         redraw = true;
-    } else if (r->kind == API_REVERSE) {
+    } else if (r->kind == API_SEARCH_RU && r->seq == s_searchSeq) {
+        OnSearchRu(ok ? r->body : NULL);
+        redraw = true;
+    } else if (r->kind == API_REVERSE || r->kind == API_REVERSE_RU) {
         for (int i = 0; i < 4; i++)
             if (s_rev[i].seq == r->seq) {
-                if (ok)
-                    OnReverse(r->body, s_rev[i].lon, s_rev[i].lat);
                 s_rev[i].seq = 0;
+                if (ok)
+                    OnReverse(r->body, s_rev[i], r->kind == API_REVERSE_RU);
                 redraw = true;
             }
     } else if (r->kind == API_ROUTE && r->seq == s_routeSeq && s_state != ROUTE_NONE) {

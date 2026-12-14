@@ -167,8 +167,9 @@ void  NetStop();
 const wchar_t* NetErrorText(int err);
 void  CachePath(wchar_t* out, const MapRequest& r);
 // One search / route request besides the tiles (GET, the answer's body as text); a newer one replaces a
-// waiting one, it goes before the tiles.
-enum { API_SEARCH = 1, API_ROUTE, API_REVERSE };
+// waiting one, it goes before the tiles. API_SEARCH, API_REVERSE: Photon's (the region's offline index first);
+// the _RU ones: Nominatim's in Russian (geocode.h), never offline.
+enum { API_SEARCH = 1, API_ROUTE, API_REVERSE, API_SEARCH_RU, API_REVERSE_RU };
 struct ApiResult {
     int    kind;
     DWORD  seq;
@@ -279,8 +280,8 @@ void  JPut(JBuf& b, const char* s, int n = -1);
 void  JPutf(JBuf& b, const char* fmt, ...);
 void  JPutStr(JBuf& b, const char* s, int n);       // a JSON string: quoted, escaped, control characters left out
 
-// route.cpp - search (Photon) and the route (OSRM) with its guidance; OSM data, public servers
-struct SearchHit { wchar_t name[80], sub[96]; double lon, lat; };
+// route.cpp - search (Photon, Nominatim) and the route (OSRM) with its guidance; OSM data, public servers
+#include "geocode.h"   // SearchHit
 enum { SEARCH_IDLE, SEARCH_BUSY, SEARCH_DONE, SEARCH_FAIL };
 enum { ROUTE_NONE, ROUTE_BUSY, ROUTE_ON, ROUTE_FAIL, ROUTE_ARRIVED };
 struct RouteInfo {
@@ -354,6 +355,10 @@ bool OnApiResult(ApiResult* r);     // frees it; true = redraw
 #define VEC_MAXZ  14        // OpenFreeMap's deepest: z15 and up are parts of the z14 tile drawn larger
 #define VEC_PACKZ 15        // a region's pack's deepest (Protomaps' z15: the house numbers, the car parks)
 void       VTileInit();     // before the download thread starts
+// The names drawn in the interface's language (lang.h LangCode: "" Russian): name:<code>, then name:latin (name:en),
+// then the local name; Russian: no name:ru - the local name in Russian letters (translit.h RuName). The tiles
+// parsed and their labels dropped: the base map to be drawn again.
+void       VTileNameLang(const char* code);
 MapRequest VTileData(const MapRequest& r);   // the data tile (VEC_ZBASE + z) a shown tile is drawn from
 MapRequest VTileDataAt(const MapRequest& r, int maxz);   // ... with data tiles up to zoom maxz (a pack: VEC_PACKZ)
 bool       VTileRender(const MapRequest& r, const unsigned char* data, int len, Image* out);   // data NULL: parsed already
@@ -445,12 +450,32 @@ int  RouteCut(const double* ll, int np, int from, int to, double lon, double lat
 int  RouteAhead(const double* ll, int np, int seg, const double* at, double m, double* out);
 bool FixJumps(double lon0, double lat0, double kmh0, DWORD ms, double lon, double lat, double kmh);   // too far for the speed
 double UrbanDelayS(double distM, double durS);   // the traffic lights' time over a route step's free-flow time
-struct FixTrack { bool on; double lon, lat, kmh; DWORD tick, since; };   // far fixes in a row agreeing with each other
+struct FixTrack { bool on; double lon, lat, kmh; DWORD tick, since; double carM0, path; };   // far fixes in a row agreeing with each other
 enum { kFixTrustMs = 15000 };
 // A new fix (tick ms) against the last trusted one (g*): trusted if near it, or if the far fixes have agreed for
 // kFixTrustMs (the car is there); a far fix leaping from the previous far one starts that over.
 bool FixTrust(FixTrack* t, double gLon, double gLat, double gKmh, DWORD gTick, double lon, double lat, double kmh,
               DWORD tick);
+// The car's own way (the user 2026-12-10, after Yandex Compass's article): the CAN module's speed ("@,<km/h>", vgps
+// carSpeed at carTick) added up, fed each second; a gap in it (none fresh for kCarFreshMs, or not fed so long) starts a
+// new way (gen) - the metres across a gap are not known.
+struct CarWay { bool on; int gen, kmh; double m; DWORD tick; };
+enum { kCarFreshMs = 3000, kCarScaleM = 1000, kCarTrustM = 3000, kCarBackM = 200 };
+void CarWayFeed(CarWay* w, int kmh, DWORD kmhTick, DWORD now);
+bool CarWaySince(const CarWay& now, const CarWay& then, double* m);   // the metres from then to now; false: not known
+// GPS's metres per the car's (speedometers show 5-10 % more): steps of 5..100 m of the car's between trusted fixes,
+// summed to kCarScaleM; a sum off by more than 15 % thrown away; eased in (0.3)
+struct CarScale { double k, gpsM, carM; };
+void   CarScaleAdd(CarScale* s, double gpsM, double carM);
+double CarScaleK(const CarScale* s);   // 1 till the first
+// A new fix against the last trusted one, the car's way since it known (wayM, carM - the way's own count): near when
+// within the way the car could have gone (1.15 x wayM + 50 m) - GPS jammed or spoofed, a leap of kilometres while
+// driving is not trusted till it comes back: within the way again and going with the car (its path within 15 % and
+// 50 m of the car's way) for kCarBackM - a spoofed place standing still never is, though the way grows past it. A far track is trusted only when its path has gone the car's way
+// (within 15 % and 50 m) for kCarTrustM (the last trusted one was wrong); a spoofed place standing or going
+// elsewhere never is.
+double FixDist(double lon0, double lat0, double lon, double lat);   // metres
+bool FixTrustCar(FixTrack* t, double gLon, double gLat, double wayM, double lon, double lat, double carM);
 // How far the route ahead of at runs by places inside() says yes to (a tunnel): sampled every stepM; none within
 // startM: -1; else the last such sample (past it gapM with none ends it; maxM at most; the route's end)
 double RouteStretch(const double* ll, int np, int seg, const double* at, double startM, double maxM, double stepM,

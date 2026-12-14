@@ -15,12 +15,17 @@ The names are matched by their normalized form (see norm(): offsearch.cpp's Norm
     houses  i32 lat, lon; u32 street, number                                                          - 16 bytes
     pois    i32 lat, lon; u32 name, norm, city, what (its kind, Russian), u32 street (~0: none), number - 32 bytes
     grid    the houses near each cell (reverse lookups)
+    'OSMR'  u32 places, streets, pois; then theirs - u32 index, name, norm, city (0: the local one) - 16 bytes each:
+            the Russian names (the user 2026-12-13: with the Russian interface the search Russian abroad too) of
+            those whose name is not Russian - name:ru, else the name in Russian letters (translit.py). After the grid:
+            an older OSMapsCE (version 1 only) reads the file as before, a newer one an older file without them.
 """
 import math
 import re
 import struct
 import sys
 import osmium
+import translit
 
 VERSION = 1
 HEADER = '<4s8I3iI6I'
@@ -38,6 +43,14 @@ kPoi = {('amenity', 'fuel'): 'АЗС', ('amenity', 'charging_station'): 'Зар�
         ('shop', 'car_parts'): 'Автозапчасти', ('shop', 'tyres'): 'Шины', ('shop', 'supermarket'): 'Супермаркет',
         ('shop', 'mall'): 'Торговый центр', ('tourism', 'hotel'): 'Гостиница', ('tourism', 'museum'): 'Музей',
         ('railway', 'station'): 'Вокзал', ('aeroway', 'aerodrome'): 'Аэропорт'}
+
+
+def ru_of(tags):
+    """The Russian name (name:ru, else the name in Russian letters: translit.py), '' when the name is that."""
+    nm = tags.get('name')
+    latin = tags.get('name:latin') or tags.get('name:en') or tags.get('int_name') or ''
+    ru = tags.get('name:ru') or translit.ru_name(nm, latin)
+    return '' if ru == nm else ru
 
 
 def norm(s):
@@ -69,16 +82,17 @@ def center(w):
 class Reader(osmium.SimpleHandler):
     def __init__(self):
         super().__init__()
-        self.places = []    # (lat, lon, name, rank)
+        self.places = []    # (lat, lon, name, rank, Russian name ('': the name))
         self.streets = {}   # name -> [(lat, lon, length)] of its ways' middles
+        self.street_ru = {}   # name -> its Russian name (the first way's with one)
         self.addrs = []     # (lat, lon, street, number, city)
-        self.pois = []      # (lat, lon, name, what, street, number)
+        self.pois = []      # (lat, lon, name, what, street, number, Russian name)
 
     def place(self, tags, lat, lon):
         p = tags.get('place')
         nm = tags.get('name')
         if p in kPlaceRank and nm:
-            self.places.append((lat, lon, nm, kPlaceRank[p]))
+            self.places.append((lat, lon, nm, kPlaceRank[p], ru_of(tags)))
 
     def common(self, tags, lat, lon):
         hn = tags.get('addr:housenumber')
@@ -87,7 +101,7 @@ class Reader(osmium.SimpleHandler):
             self.addrs.append((lat, lon, st, hn, tags.get('addr:city', '')))
         what = poi_kind(tags)
         if what:
-            self.pois.append((lat, lon, tags['name'], what, st or '', hn or ''))
+            self.pois.append((lat, lon, tags['name'], what, st or '', hn or '', ru_of(tags)))
 
     def node(self, n):
         if not n.tags:
@@ -103,6 +117,9 @@ class Reader(osmium.SimpleHandler):
             length = sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1))
             mid = pts[len(pts) // 2]
             self.streets.setdefault(name, []).append((mid[0], mid[1], length))
+            ru = ru_of(w.tags)
+            if ru:
+                self.street_ru.setdefault(name, ru)
 
     def outline(self, w):
         """A building or an area (not a street): its address, place to go or settlement at its nodes' centre."""
@@ -205,11 +222,29 @@ def street_rows(streets, houses, S):
 
 def poi_rows(pois, sidx, city_of, S):
     rows = []
-    for la, lo, nm, what, st, hn in pois:
+    for la, lo, nm, what, st, hn, _ in pois:
         c = city_of(la, lo)
         s = sidx.get((st, c), 0xFFFFFFFF) if st else 0xFFFFFFFF
         rows.append((int(la * 1e6), int(lo * 1e6), S.add(nm), S.add(norm(nm)), S.add(c), S.add(what), s, S.add(hn)))
     return rows
+
+
+def ru_rows(r, sidx, city_of, S):
+    """The 'OSMR' part: the places', streets', pois' rows (index, name, norm, city) of those with a Russian name of
+    their own or of their settlement; sidx: the streets' rows by (name, settlement)."""
+    city_ru = {p[2]: p[4] for p in r.places if p[4]}
+
+    def rows(items):
+        out = []
+        for i, ru, city in items:
+            row = (i, S.add(ru), S.add(norm(ru)), S.add(city_ru.get(city, '')))
+            if any(row[1:]):
+                out.append(row)
+        return out
+
+    return (rows((i, p[4], '') for i, p in enumerate(r.places)),
+            rows((i, r.street_ru.get(k[0], ''), k[1]) for k, i in sorted(sidx.items(), key=lambda x: x[1])),
+            rows((i, p[6], city_of(p[0], p[1])) for i, p in enumerate(r.pois)))
 
 
 def house_grid(hrows):
@@ -229,7 +264,7 @@ def house_grid(hrows):
     return min_lat, min_lon, gw, gh, cstart, items
 
 
-def write(out, S, prows, srows, hrows, orows, grid):
+def write(out, S, prows, srows, hrows, orows, grid, ru=((), (), ())):
     min_lat, min_lon, gw, gh, cstart, items = grid
     sd = bytes(S.data) + b'\x00' * ((4 - len(S.data) % 4) % 4)
     off = [struct.calcsize(HEADER)]
@@ -243,7 +278,10 @@ def write(out, S, prows, srows, hrows, orows, grid):
             f.write(b''.join(struct.pack(fmt, *r) for r in rows))
         f.write(struct.pack('<%dI' % len(cstart), *cstart))
         f.write(struct.pack('<%dI' % len(items), *items))
-    return off[-1] + (len(cstart) + len(items)) * 4
+        f.write(struct.pack('<4s3I', b'OSMR', *(len(r) for r in ru)))
+        for rows in ru:
+            f.write(b''.join(struct.pack('<4I', *row) for row in rows))
+    return off[-1] + (len(cstart) + len(items)) * 4 + 16 + 16 * sum(len(r) for r in ru)
 
 
 def build(src, out):
@@ -256,9 +294,10 @@ def build(src, out):
     srows, hrows, sidx = street_rows(streets, houses, S)
     prows = [(int(p[0] * 1e6), int(p[1] * 1e6), S.add(p[2]), S.add(norm(p[2])), p[3]) for p in r.places]
     orows = poi_rows(r.pois, sidx, city_of, S)
-    size = write(out, S, prows, srows, hrows, orows, house_grid(hrows))
-    print('places %d, streets %d, houses %d, pois %d, strings %.1f MB; file %.1f MB' % (
-        len(prows), len(srows), len(hrows), len(orows), len(S.data) / 1e6, size / 1e6))
+    ru = ru_rows(r, sidx, city_of, S)
+    size = write(out, S, prows, srows, hrows, orows, house_grid(hrows), ru)
+    print('places %d, streets %d, houses %d, pois %d (Russian names %d), strings %.1f MB; file %.1f MB' % (
+        len(prows), len(srows), len(hrows), len(orows), sum(len(x) for x in ru), len(S.data) / 1e6, size / 1e6))
 
 
 if __name__ == '__main__':
