@@ -31,6 +31,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: read   # (the job failed: this run's failed jobs)
 
 env:
   PYTHONUNBUFFERED: '1'   # (2026-11-02: Kazakhstan cut at 6 h with nothing in its log - the timings were buffered)
@@ -59,49 +60,69 @@ jobs:
                          # biggest: 8 at a time took ~10 h, 2026-10-30; public repos: up to 20 jobs)
       matrix:
         region: ${{ fromJSON(needs.list.outputs.regions) }}
+    env:
+      # onto Yandex Disk as well only on the 1st/15th schedule's run (its cron; the Disk's upload limit) or a
+      # hand-started one with 'disk' ticked (the user 2026-12-02: the 1st's run missed)
+      MAPS_DISK_TOO: ${{ (github.event.schedule == '0 22 1,15 * *' || inputs.disk) && '1' || '' }}
+      YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+      MAPS_SSH_KEY: ${{ secrets.MAPS_SSH_KEY }}
+      MAPS_HOST: ${{ secrets.MAPS_HOST }}
+      MAPS_WEB: osmapsce.duckdns.org   # (the catalog's links by name - the user 2026-11-19)
+      MAPS_PORT: ${{ secrets.MAPS_PORT }}
+      MAPS_KNOWN_HOSTS: ${{ secrets.MAPS_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: ./.github/actions/region
         with:
-          python-version: '3.12'
-      - run: pip install osmium pmtiles
-      # with the secrets (the user 2026-10-30: GitHub's downloads slow): the region whole - its tiles cut out of
-      # Protomaps' build too - onto the maps' own server by SFTP (offline/sftpstore.py, the user 2026-11-09: Yandex
-      # Disk's upload limit ran out), without its key onto the owner's Yandex Disk; only its entry into the artifact
-      - run: python offline/release_regions.py build ${{ matrix.region }} dist
-        env:
-          # onto Yandex Disk as well only on the 1st/15th schedule's run (its cron; the Disk's upload limit) or a
-          # hand-started one with 'disk' ticked (the user 2026-12-02: the 1st's run missed)
-          MAPS_DISK_TOO: ${{ (github.event.schedule == '0 22 1,15 * *' || inputs.disk) && '1' || '' }}
-          YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
-          MAPS_SSH_KEY: ${{ secrets.MAPS_SSH_KEY }}
-          MAPS_HOST: ${{ secrets.MAPS_HOST }}
-          MAPS_WEB: osmapsce.duckdns.org   # (the catalog's links by name - the user 2026-11-19)
-          MAPS_PORT: ${{ secrets.MAPS_PORT }}
-          MAPS_KNOWN_HOSTS: ${{ secrets.MAPS_KNOWN_HOSTS }}
-      - uses: actions/upload-artifact@v6
-        with:
-          name: ${{ matrix.region }}
-          path: dist/
-          retention-days: 3
-      # its trunk roads for the job trunk (the user 2026-11-16: not every country fetched again for the graph - the
-      # regions' sources cover them all): ~1 MB of its source already here
-      - name: The region's trunk roads
+          region: ${{ matrix.region }}
+
+  # The regions that failed, once more on other runners (the user 2026-12-14: Geofabrik refuses some runners by their
+  # address - 7 of 150 on 14.12 "Network is unreachable" for all of their 27 min of tries; 01.12, 02.12 the same -
+  # a new runner is a new address): their names from this run's failed jobs
+  failed:
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'failure' }}
+    runs-on: ubuntu-latest
+    outputs:
+      regions: ${{ steps.f.outputs.regions }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - id: f
         run: |
-          sudo apt-get install -y osmium-tool >/dev/null
-          src=offline/work/${{ matrix.region }}.merged.osm.pbf
-          [ -f "$src" ] || src=offline/work/${{ matrix.region }}.osm.pbf
-          mkdir -p cut
-          osmium tags-filter "$src" w/highway=motorway,trunk,primary,motorway_link,trunk_link,primary_link -o cut/${{ matrix.region }}.pbf --overwrite
-          du -k cut/${{ matrix.region }}.pbf
-      - uses: actions/upload-artifact@v6
+          r=$(gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100" \
+                --jq '.jobs[] | select(.conclusion == "failure") | .name | select(startswith("build (")) | ltrimstr("build (") | rtrimstr(")")' \
+              | jq -R . | jq -sc .)
+          echo "failed: $r"
+          echo "regions=$r" >> "$GITHUB_OUTPUT"
+
+  again:
+    needs: failed
+    if: ${{ !cancelled() && needs.failed.outputs.regions != '' && needs.failed.outputs.regions != '[]' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        region: ${{ fromJSON(needs.failed.outputs.regions) }}
+    env:
+      # onto Yandex Disk as well only on the 1st/15th schedule's run (its cron; the Disk's upload limit) or a
+      # hand-started one with 'disk' ticked (the user 2026-12-02: the 1st's run missed)
+      MAPS_DISK_TOO: ${{ (github.event.schedule == '0 22 1,15 * *' || inputs.disk) && '1' || '' }}
+      YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+      MAPS_SSH_KEY: ${{ secrets.MAPS_SSH_KEY }}
+      MAPS_HOST: ${{ secrets.MAPS_HOST }}
+      MAPS_WEB: osmapsce.duckdns.org   # (the catalog's links by name - the user 2026-11-19)
+      MAPS_PORT: ${{ secrets.MAPS_PORT }}
+      MAPS_KNOWN_HOSTS: ${{ secrets.MAPS_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/region
         with:
-          name: cut-${{ matrix.region }}
-          path: cut/
-          retention-days: 3
+          region: ${{ matrix.region }}
 
   publish:
-    needs: [build, trunk]   # (trunk: its date into the catalog first - this run's catalog keeps it)
+    needs: [build, again, trunk]   # (trunk: its date into the catalog first - this run's catalog keeps it)
     if: ${{ !cancelled() && (inputs.only == '' || inputs.only == 'all') }}
     runs-on: ubuntu-latest
     env:
@@ -173,7 +194,7 @@ jobs:
            # Nothing fetched for it (the user 2026-11-16: Geofabrik refuses some runners - maybe for the volume; ~19 GB
            # of countries each time): the regions' jobs cut their trunk roads out of their sources (cut-<region>); the
            # cuts are kept in the release (trunk-src.zip) - a region not built this time keeps its previous cut.
-    needs: build
+    needs: [build, again]
     if: ${{ !cancelled() && (inputs.only == '' || inputs.only == 'all' || inputs.only == 'trunk') }}
     runs-on: ubuntu-latest
     env:

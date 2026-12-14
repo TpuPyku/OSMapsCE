@@ -1,0 +1,45 @@
+# One region of the maps' run (maps.yml): its build and its trunk roads' cut, as artifacts. A composite action - the
+# jobs build (each region) and again (the ones that failed, on other runners) take the same steps. The secrets come
+# in the job's env.
+name: region
+description: build one region of the offline maps and cut its trunk roads
+inputs:
+  region:
+    description: the region's name (release_regions.py list)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - run: pip install osmium pmtiles
+      shell: bash
+    # with the secrets (the user 2026-10-30: GitHub's downloads slow): the region whole - its tiles cut out of
+    # Protomaps' build too - onto the maps' own server by SFTP (offline/sftpstore.py, the user 2026-11-09: Yandex
+    # Disk's upload limit ran out), without its key onto the owner's Yandex Disk; only its entry into the artifact
+    - run: python offline/release_regions.py build ${{ inputs.region }} dist
+      shell: bash
+    - uses: actions/upload-artifact@v6
+      with:
+        name: ${{ inputs.region }}
+        path: dist/
+        retention-days: 3
+        overwrite: true   # (again: a region whose first job broke after its upload)
+    # its trunk roads for the job trunk (the user 2026-11-16: not every country fetched again for the graph - the
+    # regions' sources cover them all): ~1 MB of its source already here
+    - name: The region's trunk roads
+      shell: bash
+      run: |
+        sudo apt-get install -y osmium-tool >/dev/null
+        src=offline/work/${{ inputs.region }}.merged.osm.pbf
+        [ -f "$src" ] || src=offline/work/${{ inputs.region }}.osm.pbf
+        mkdir -p cut
+        osmium tags-filter "$src" w/highway=motorway,trunk,primary,motorway_link,trunk_link,primary_link -o cut/${{ inputs.region }}.pbf --overwrite
+        du -k cut/${{ inputs.region }}.pbf
+    - uses: actions/upload-artifact@v6
+      with:
+        name: cut-${{ inputs.region }}
+        path: cut/
+        retention-days: 3
+        overwrite: true   # (again: a region whose first job broke after its upload)
