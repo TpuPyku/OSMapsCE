@@ -22,6 +22,7 @@ sys.path.insert(0, HERE)
 import make_region       # noqa: E402
 import maps_app          # noqa: E402
 import release_regions   # noqa: E402
+import s3store           # noqa: E402
 from test_tools import TINY, make_pmtiles, mvt, mvt_kinds, pack_tiles, read   # noqa: E402
 
 
@@ -158,6 +159,21 @@ class Maps(unittest.TestCase):
                                                 tmp).KEY, 'files')
         self.assertEqual(release_regions.store({'YANDEX_DISK_TOKEN': 'T'}, tmp).KEY, 'disk')
         self.assertIsNone(release_regions.store({}, tmp))
+
+    def test_release_store_bucket(self):
+        """The bucket (Yandex Object Storage, the user 2026-12-16: reachable with the white lists) before all."""
+        s3 = {'YC_S3_KEY_ID': 'i', 'YC_S3_SECRET': 's', 'YC_S3_BUCKET': 'osmapsce-maps'}
+        made = []
+        orig = s3store.boto_client
+        s3store.boto_client = lambda k, sec: made.append(k) or object()
+        try:
+            got = release_regions.store(dict(s3, MAPS_SSH_KEY='K', MAPS_HOST='h', YANDEX_DISK_TOKEN='T'), self.tmp)
+        finally:
+            s3store.boto_client = orig
+        self.assertEqual((got.KEY, got.bucket, made), ('files', 'osmapsce-maps', ['i']))
+        both = dict(s3, YANDEX_DISK_TOKEN='T', MAPS_DISK_TOO='1')
+        self.assertEqual(release_regions.also_disk(both).KEY, 'disk')   # (the disk's copies on as before)
+        self.assertIsNone(release_regions.also_disk(dict(both, YC_S3_BUCKET='')))   # (no store: the disk is it)
 
     def test_bundled_roots(self):
         """HTTPS with its own roots besides Windows' (the user 2026-11-19, a Windows 7 PC: CERTIFICATE_VERIFY_FAILED,

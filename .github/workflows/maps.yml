@@ -65,6 +65,11 @@ jobs:
       # hand-started one with 'disk' ticked (the user 2026-12-02: the 1st's run missed)
       MAPS_DISK_TOO: ${{ (github.event.schedule == '0 22 1,15 * *' || inputs.disk) && '1' || '' }}
       YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+      # the bucket in Yandex Object Storage (s3store.py; the user 2026-12-16: reachable with the white
+      # lists) - the regions whole there, before the own server
+      YC_S3_KEY_ID: ${{ secrets.YC_S3_KEY_ID }}
+      YC_S3_SECRET: ${{ secrets.YC_S3_SECRET }}
+      YC_S3_BUCKET: ${{ secrets.YC_S3_BUCKET }}
       MAPS_SSH_KEY: ${{ secrets.MAPS_SSH_KEY }}
       MAPS_HOST: ${{ secrets.MAPS_HOST }}
       MAPS_WEB: osmapsce.duckdns.org   # (the catalog's links by name - the user 2026-11-19)
@@ -110,6 +115,9 @@ jobs:
       # hand-started one with 'disk' ticked (the user 2026-12-02: the 1st's run missed)
       MAPS_DISK_TOO: ${{ (github.event.schedule == '0 22 1,15 * *' || inputs.disk) && '1' || '' }}
       YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+      YC_S3_KEY_ID: ${{ secrets.YC_S3_KEY_ID }}
+      YC_S3_SECRET: ${{ secrets.YC_S3_SECRET }}
+      YC_S3_BUCKET: ${{ secrets.YC_S3_BUCKET }}
       MAPS_SSH_KEY: ${{ secrets.MAPS_SSH_KEY }}
       MAPS_HOST: ${{ secrets.MAPS_HOST }}
       MAPS_WEB: osmapsce.duckdns.org   # (the catalog's links by name - the user 2026-11-19)
@@ -129,6 +137,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       MAPS_DISK_TOO: ${{ github.event.schedule == '0 22 1,15 * *' && '1' || '' }}
       YANDEX_DISK_TOKEN: ${{ secrets.YANDEX_DISK_TOKEN }}
+      YC_S3_KEY_ID: ${{ secrets.YC_S3_KEY_ID }}
+      YC_S3_SECRET: ${{ secrets.YC_S3_SECRET }}
+      YC_S3_BUCKET: ${{ secrets.YC_S3_BUCKET }}
       MAPS_SSH_KEY: ${{ secrets.MAPS_SSH_KEY }}
       MAPS_HOST: ${{ secrets.MAPS_HOST }}
       MAPS_WEB: osmapsce.duckdns.org   # (the catalog's links by name - the user 2026-11-19)
@@ -143,7 +154,7 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - run: pip install osmium pmtiles
+      - run: pip install osmium pmtiles boto3
       - name: The release (once)
         run: |
           gh release view maps >/dev/null 2>&1 || gh release create maps --prerelease --title "Карты OSMapsCE" \
@@ -155,7 +166,7 @@ jobs:
       - name: The regions' outlines for the app's map and the overview's cut (the sources' .poly)
         run: python offline/make_outlines.py dist/outlines.json
       - name: The overview's pack (the map and the trunk roads) onto the server or Yandex Disk (the catalog tells the link)
-        if: ${{ env.MAPS_SSH_KEY != '' || env.YANDEX_DISK_TOKEN != '' }}
+        if: ${{ env.YC_S3_BUCKET != '' || env.MAPS_SSH_KEY != '' || env.YANDEX_DISK_TOKEN != '' }}
         run: python offline/release_regions.py disk dist
       - run: gh release upload maps dist/*.zip dist/catalog.json dist/outlines.json --clobber
       - name: The zips no longer in the catalog (regions merged or gone) removed
