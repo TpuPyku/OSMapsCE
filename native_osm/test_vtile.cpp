@@ -856,6 +856,132 @@ static bool Near(double a, double b)
     return fabs(a - b) < 0.01;
 }
 
+// The buildings' heights for the 3D boxes (bld3d.cpp, ini buildings3d): Protomaps' "height" a double (or a float),
+// OpenMapTiles' "render_height" an int; none - the default; kept for a z14 data tile only, with the switch on
+static void RealValue(Pbw& layer, const void* p, int n)   // a double (field 3) or a float (2)
+{
+    Pbw v = { { 0 }, 0 };
+    Var(v, n == 8 ? (3 << 3 | 1) : (2 << 3 | 5));
+    memcpy(v.b + v.n, p, n);
+    v.n += n;
+    Bytes(layer, 4, v.b, v.n);
+}
+
+static void IntValue(Pbw& layer, unsigned int x)
+{
+    Pbw v = { { 0 }, 0 };
+    Var(v, 4 << 3);
+    Var(v, x);
+    Bytes(layer, 4, v.b, v.n);
+}
+
+static int MakeHeights(unsigned char* out)
+{
+    Pbw tile = { { 0 }, 0 }, pm = { { 0 }, 0 }, omt = { { 0 }, 0 };
+    unsigned int g[16];
+    Str(pm, 1, "buildings");
+    Str(pm, 3, "kind");
+    Str(pm, 3, "height");
+    Value(pm, "building");
+    double d = 24.7, huge = 3e9, tiny = 0.4;
+    float fl = 15.5f;
+    RealValue(pm, &d, 8);
+    RealValue(pm, &fl, 4);
+    RealValue(pm, &huge, 8);
+    RealValue(pm, &tiny, 8);
+    unsigned int tags[5][4] = { { 0, 0, 1, 1 }, { 0, 0, 1, 2 }, { 0, 0 }, { 0, 0, 1, 3 }, { 0, 0, 1, 4 } };
+    for (int i = 0; i < 5; i++)
+        Feature(pm, tags[i], i == 2 ? 2 : 4, 3, g, Box(g, 10 + i * 20, 10, 20 + i * 20, 20));
+    Bytes(tile, 3, pm.b, pm.n);
+    Str(omt, 1, "building");
+    Str(omt, 3, "render_height");
+    IntValue(omt, 12);
+    unsigned int ot[2] = { 0, 0 };
+    Feature(omt, ot, 2, 3, g, Box(g, 10, 100, 20, 110));
+    unsigned int yard[] = { 9, Zz(200 * 16), Zz(10 * 16), 2 | 3 << 3, Zz(40 * 16), 0, 0, Zz(40 * 16), Zz(-40 * 16), 0, 15,
+                            9, Zz(10 * 16), Zz(-30 * 16), 2 | 3 << 3, 0, Zz(20 * 16), Zz(20 * 16), 0, 0, Zz(-20 * 16), 15 };
+    Feature(omt, ot, 2, 3, yard, 22);   // (two rings: the building, its yard)
+    Bytes(tile, 3, omt.b, omt.n);
+    memcpy(out, tile.b, tile.n);
+    return tile.n;
+}
+
+// A tag's value as a number: a double's, a float's whole part toward 0 (past an int: 0), the varints' kinds
+static int RealOf(double d, bool dbl)
+{
+    unsigned char b[9];
+    float f = (float)d;
+    b[0] = dbl ? (3 << 3 | 1) : (2 << 3 | 5);
+    memcpy(b + 1, dbl ? (const void*)&d : (const void*)&f, dbl ? 8 : 4);
+    return VTileNumber(b, dbl ? 9 : 5);
+}
+
+static void NumberChecks()
+{
+    static const double kD[] = { 24.7, 1.0, 1.5, 0.99, -7.9, 123456.75, 3000000.0, 33554435.0, 1073741824.5, 2147483648.0,
+                                 1048577.0, 1048577.5 };
+    static const int kDi[] = { 24, 1, 1, 0, -7, 123456, 3000000, 33554435, 1073741824, 0, 1048577, 1048577 };
+    bool ok = true;
+    for (int i = 0; i < 12; i++)
+        ok = ok && RealOf(kD[i], true) == kDi[i];
+    Check(ok, "number: doubles - their whole parts");
+    Check(RealOf(15.5, false) == 15 && RealOf(1e9, false) == 1000000000 && RealOf(-3, false) == -3 &&
+          RealOf(0.25, false) == 0 && RealOf(5e9, false) == 0 && RealOf(8388609, false) == 8388609, "number: floats");
+    unsigned char sint[] = { 6 << 3, 3 }, sint2[] = { 6 << 3, 4 }, u[] = { 5 << 3, 9 }, bo[] = { 7 << 3, 1 };
+    Check(VTileNumber(sint, 2) == -2 && VTileNumber(sint2, 2) == 2 && VTileNumber(u, 2) == 9 && VTileNumber(bo, 2) == 1,
+          "number: sint, uint, bool");
+    unsigned char other[] = { 8 << 3 | 1, 1, 2, 3, 4, 5, 6, 7, 8, 4 << 3, 5 }, f32[] = { 9 << 3 | 5, 1, 2, 3, 4 };
+    unsigned char cut[] = { 3 << 3 | 1, 0, 0, 0, 0 }, v8[] = { 8 << 3, 5 }, last[] = { 4 << 3, 5, 8 << 3 | 1, 0x40, 0, 0, 0, 0, 0, 0, 0 };
+    Check(VTileNumber(last, 11) == 5, "number: another fixed field after it - the number kept");
+    Check(VTileNumber(other, 11) == 5 && VTileNumber(f32, 5) == 0 && VTileNumber(cut, 5) == 0 && VTileNumber(v8, 2) == 0,
+          "number: another fixed field skipped, a cut double, another varint - none");
+}
+
+static int KeptOf(int x, const unsigned char* data, int len)   // a z14 tile drawn: its buildings kept (-2: not drawn)
+{
+    MapRequest r = { SRC_OSM, 14, x, 4000 }, key = { SRC_OSM, VEC_ZBASE + 14, x, 4000 };
+    Image im = { 0 };
+    bool ok = VTileRender(r, data, len, &im);
+    ImageFree(&im);
+    return ok ? BldCount(key) : -2;
+}
+
+static void HeightChecks()
+{
+    unsigned char data[2048];
+    int len = MakeHeights(data);
+    MapRequest r = { SRC_OSM, 14, 4000, 4000 }, key = { SRC_OSM, VEC_ZBASE + 14, 4000, 4000 };
+    MapRequest r15 = { SRC_OSM, 15, 9000, 9000 }, key15 = { SRC_OSM, VEC_ZBASE + 15, 9000, 9000 };
+    Image im = { 0 };
+    Check(VTileRender(r, data, len, &im) && BldCount(key) == -1, "heights: none kept with the switch off");
+    ImageFree(&im);
+    VTileBuildings(0);   // (the settings' switch: the tiles parsed with it off - all of them parsed again)
+    for (int i = 0; i < 3; i++)
+        Check(g_cfg.buildings3d == 0 && KeptOf(4010 + i, data, len) == -1, "heights: switched off - none");
+    VTileBuildings(3);
+    for (int i = 0; i < 3; i++)
+        Check(g_cfg.buildings3d == 3 && KeptOf(4010 + i, data, len) == 7, "heights: switched on - kept");
+    VTileBuildings(0);
+    g_cfg.buildings3d = 1;
+    MapRequest r2 = { SRC_OSM, 14, 4001, 4000 }, key2 = { SRC_OSM, VEC_ZBASE + 14, 4001, 4000 };
+    Check(VTileRender(r2, data, len, &im), "heights: drawn");
+    ImageFree(&im);
+    Check(BldCount(key2) == 7, "heights: seven buildings kept");
+    Check(BldHeight(key2, 0) == 24, "heights: a double (24.7 m: 24)");
+    Check(BldHeight(key2, 1) == 15, "heights: a float (15.5 m: 15)");
+    Check(BldHeight(key2, 2) == kBldDefaultM, "heights: none - the default");
+    Check(BldHeight(key2, 3) == kBldDefaultM, "heights: past an int - as none");
+    Check(BldHeight(key2, 4) == kBldDefaultM, "heights: under a metre - as none");
+    Check(BldHeight(key2, 5) == 12, "heights: OpenMapTiles' render_height");
+    short b0[4] = { 0 }, b6[4] = { 0 };
+    Check(BldCount(key2) == 7 && BldBox(key2, 0, b0) && BldBox(key2, 6, b6), "heights: the yard joins its building");
+    Check(b0[0] == 160 && b0[1] == 160 && b0[2] == 320 && b0[3] == 320 && b6[0] == 3200 && b6[1] == 160 &&
+          b6[2] == 3840 && b6[3] == 800, "heights: the buildings' outlines (their boxes)");
+    Check(VTileRenderFrom(r15, key15, data, len, &im, false) && BldCount(key15) == -1, "heights: z15 data - not kept");
+    ImageFree(&im);
+    g_cfg.buildings3d = 0;
+}
+
 static void TiltChecks()
 {
     Check(TiltEase(-1, 55, 0) == 55, "tilt ease: the first - the zoom's pitch at once");
@@ -2241,6 +2367,8 @@ int main()
     ResumeChecks();
     NameChecks();
 
+    NumberChecks();
+    HeightChecks();   // (last: its tiles parsed would push the others' out)
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

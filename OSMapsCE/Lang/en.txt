@@ -255,6 +255,8 @@ GPS: поиск · %d	GPS: searching · %d
 Вне маршрута, перестраиваю…	Off the route, recalculating…
 Светофоры	Traffic lights
 значки на карте, из скачанной области	signs on the map, of a downloaded region
+3D-дома	3D buildings
+в наклонном виде, оффлайн-карта	in the tilted view, the offline map
 Неровности	Speed bumps
 значки и предупреждение в пути	signs and a warning on the way
 Неровность · %d м	Speed bump · %d m

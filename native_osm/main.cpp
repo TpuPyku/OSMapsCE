@@ -370,17 +370,19 @@ static int  s_flSign = -1;   // the favourite whose sign is being chosen (the si
 // 2026-10-29: the graphs for the routes and the search without the internet) - the release's catalog by its titles,
 // kMapsRows a page, a row's button downloads it (the trunk roads after the first one), "ОТМЕНА" while it goes;
 // "ЗАГРУЗИТЬ" and "ОК" (the same again) asked "ТОЧНО?"
-// (seven rows, as the main page's: kMainRowH; the user 2026-11-22: the dangers' row)
-enum { M_KIND_PREV, M_KIND_NEXT, M_DETAIL_PREV, M_DETAIL_NEXT, M_TRF_PREV, M_TRF_NEXT, M_SIGNAL_PREV, M_SIGNAL_NEXT, M_BUMP_PREV,
+// (eight rows, kMapsRowH: tighter than the main page's; the user 2026-11-22: the dangers' row, 2026-12-17: the 3D buildings')
+enum { kMapsRowH = 41 };
+enum { M_KIND_PREV, M_KIND_NEXT, M_DETAIL_PREV, M_DETAIL_NEXT, M_BLD_PREV, M_BLD_NEXT, M_TRF_PREV, M_TRF_NEXT, M_SIGNAL_PREV, M_SIGNAL_NEXT, M_BUMP_PREV,
        M_BUMP_NEXT, M_DANGER_PREV, M_DANGER_NEXT, M_REGIONS, M_BACK, M_COUNT };
 static const RECT kMapsCtl[M_COUNT] = {
-    { 512, 78, 560, 118 }, { 712, 78, 760, 118 },     // the steppers: the kind, the detail
-    { 512, 124, 560, 164 }, { 712, 124, 760, 164 },
-    { 512, 170, 560, 210 }, { 712, 170, 760, 210 },   // the traffic: on the map / on the route alone
-    { 512, 216, 560, 256 }, { 712, 216, 760, 256 },   // the layers of a downloaded region: traffic lights, speed bumps,
-    { 512, 262, 560, 302 }, { 712, 262, 760, 302 },   // dangers
-    { 512, 308, 560, 348 }, { 712, 308, 760, 348 },
-    { 576, 354, 760, 394 },                            // the regions' page
+    { 512, 78, 560, 114 }, { 712, 78, 760, 114 },     // the steppers: the kind, the detail, the 3D buildings
+    { 512, 119, 560, 155 }, { 712, 119, 760, 155 },
+    { 512, 160, 560, 196 }, { 712, 160, 760, 196 },
+    { 512, 201, 560, 237 }, { 712, 201, 760, 237 },   // the traffic: on the map / on the route alone
+    { 512, 242, 560, 278 }, { 712, 242, 760, 278 },   // the layers of a downloaded region: traffic lights, speed bumps,
+    { 512, 283, 560, 319 }, { 712, 283, 760, 319 },   // dangers
+    { 512, 324, 560, 360 }, { 712, 324, 760, 360 },
+    { 576, 365, 760, 401 },                            // the regions' page
     { 8, 412, 80, 480 },                               // back to the settings
 };
 enum { kMapsRows = 6 };
@@ -1424,6 +1426,12 @@ static void OnMapsCtl(int id)
     case M_KIND_NEXT:   MapStyleSet(!g_cfg.vector); break;
     case M_DETAIL_PREV: DetailSet(g_cfg.detail - 1); break;
     case M_DETAIL_NEXT: DetailSet(g_cfg.detail + 1); break;
+    case M_BLD_PREV:
+    case M_BLD_NEXT:   // (on: the low see-through ones, the trial's choice)
+        VTileBuildings(g_cfg.buildings3d ? 0 : kBldSeeThrough | kBldLow);
+        Log("map: 3D buildings %d", g_cfg.buildings3d);
+        ConfigSave();
+        break;
     case M_TRF_PREV:
     case M_TRF_NEXT:
         g_cfg.trafficRoute = !g_cfg.trafficRoute;
@@ -2573,6 +2581,20 @@ static void TiltFrame(const Tilt& t, double vx, double vy, double angle)
     RingView rings[2] = { RingViewOf(s_near), RingViewOf(s_far) };
     TiltWarp(rings, s_far.bits ? 2 : 1, t, W, H, vx, vy, angle, g_cfg.night != 0, s_rotatedBits + (H - 1) * stride,
              -stride);
+}
+
+// The buildings' boxes over the tilted frame (bld3d.cpp; the trial 2026-12-17, ini buildings3d): the vector map's, z16 up
+static void BuildingsFrame(const Tilt& t, double vx, double vy, double angle)
+{
+    if (!g_cfg.buildings3d || !g_cfg.vector || g_cfg.z < kBldMinZ)
+        return;
+    const int W = s_rotated.w, H = s_rotated.h, stride = ((W * 2 + 3) & ~3) / 2;
+    double lon, lat;
+    WorldToGeo(vx, vy, g_cfg.z, &lon, &lat);
+    BldFrame f = { s_rotatedBits + (H - 1) * stride, -stride, W, H, vx, vy, angle,
+                   156543.034 * cos(lat * M_PI / 180) / (1 << g_cfg.z), g_cfg.z, g_cfg.night != 0,
+                   g_cfg.buildings3d & (kBldSeeThrough | kBldLow) };   // (4: solid)
+    Bld3dDraw(t, f);
 }
 
 // A point of the turned map (offsets x, y from the map's centre) on the screen: tilted in the third person's view;
@@ -3998,10 +4020,12 @@ static void DrawMap(HDC dc)
         if (rotate) {   // turned again only when something moved
             int tz = tilt ? g_cfg.z : -1;
             if (s_rotStamp != s_ringStamp || s_rotVx != vx || s_rotVy != vy || s_rotAngle != angle || s_rotTilt != tz) {
-                if (tilt)
+                if (tilt) {
                     TiltFrame(*tilt, vx, vy, angle);
-                else
+                    BuildingsFrame(*tilt, vx, vy, angle);
+                } else {
                     RotateRing(vx, vy, angle);
+                }
                 s_rotTilt = tz;
                 s_rotStamp = s_ringStamp;
                 s_rotVx = vx;
@@ -4097,10 +4121,11 @@ static void StepperAt(HDC dc, const RECT& a, const RECT& b, int pressed, const w
     Text(dc, s_fontBig, kText, a.right, a.top, b.left, a.bottom, DT_CENTER, value);
 }
 
-// A row of the main settings page, its texts a little up to clear the tighter row's line
-static void MainRow(HDC dc, int i, const wchar_t* label, const wchar_t* sub, bool sep)
+// A row of the main settings page, its texts a little up to clear the tighter row's line (the maps' rows more)
+static void MainRow(HDC dc, int i, const wchar_t* label, const wchar_t* sub, bool sep, int rowH = kMainRowH)
 {
-    SetRow(dc, kSetRow0 + i * kMainRowH - 3, label, sub, sep, kMainRowH + 3);
+    int up = rowH < kMainRowH ? 6 : 3;
+    SetRow(dc, kSetRow0 + i * rowH - up, label, sub, sep, rowH + up);
 }
 
 static void Stepper(HDC dc, int prev, int next, const wchar_t* value)
@@ -4468,28 +4493,30 @@ static void MapsLine(HDC dc)   // the job's line, with the download's progress w
 static void MapsLook(HDC dc)
 {
     wchar_t s[64];
-    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM", true);
+    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_KIND_PREV], kMapsCtl[M_KIND_NEXT], s_mapsPressed - M_KIND_PREV,
               g_cfg.vector ? L"Оффлайн" : L"Онлайн");
     if (g_cfg.detail)
         wcscpy(s, L"меньше деталей — быстрее рисуется");
     else
         _snwprintf(s, 64, Tr(L"по скорости устройства: сейчас %s"), Tr(kDetailLow[VTileDetail()]));
-    MainRow(dc, 1, L"Детализация", s, true);
+    MainRow(dc, 1, L"Детализация", s, true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_DETAIL_PREV], kMapsCtl[M_DETAIL_NEXT], s_mapsPressed - M_DETAIL_PREV,
               kDetailNames[g_cfg.detail]);
-    MainRow(dc, 2, L"Пробки", g_cfg.trafficRoute ? L"только на проложенном маршруте" : L"на карте и на маршруте", true);
+    MainRow(dc, 2, L"3D-дома", L"в наклонном виде, оффлайн-карта", true, kMapsRowH);
+    StepperAt(dc, kMapsCtl[M_BLD_PREV], kMapsCtl[M_BLD_NEXT], s_mapsPressed - M_BLD_PREV, g_cfg.buildings3d ? L"Вкл" : L"Выкл");
+    MainRow(dc, 3, L"Пробки", g_cfg.trafficRoute ? L"только на проложенном маршруте" : L"на карте и на маршруте", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_TRF_PREV], kMapsCtl[M_TRF_NEXT], s_mapsPressed - M_TRF_PREV,
               g_cfg.trafficRoute ? L"Маршрут" : L"Везде");
-    MainRow(dc, 3, L"Светофоры", L"значки на карте, из скачанной области", true);
+    MainRow(dc, 4, L"Светофоры", L"значки на карте, из скачанной области", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_SIGNAL_PREV], kMapsCtl[M_SIGNAL_NEXT], s_mapsPressed - M_SIGNAL_PREV, g_cfg.layerSignals ? L"Вкл" : L"Выкл");
-    MainRow(dc, 4, L"Неровности", L"значки и предупреждение в пути", true);
+    MainRow(dc, 5, L"Неровности", L"значки и предупреждение в пути", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_BUMP_PREV], kMapsCtl[M_BUMP_NEXT], s_mapsPressed - M_BUMP_PREV, g_cfg.layerBumps ? L"Вкл" : L"Выкл");
     static const wchar_t* kDangerSet[DANGERS_COUNT] = { L"Выкл", L"Основные", L"Все" };
-    MainRow(dc, 5, L"Опасности", L"значки и предупреждение, New Navitel", true);
+    MainRow(dc, 6, L"Опасности", L"значки и предупреждение, New Navitel", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_DANGER_PREV], kMapsCtl[M_DANGER_NEXT], s_mapsPressed - M_DANGER_PREV,
               kDangerSet[g_cfg.layerDangers]);
-    MainRow(dc, 6, L"Карты областей", L"маршрут и поиск без интернета", false);
+    MainRow(dc, 7, L"Карты областей", L"маршрут и поиск без интернета", false, kMapsRowH);
     DrawCtl(dc, kMapsCtl[M_REGIONS], s_mapsPressed == M_REGIONS, s_fontLabel, L"СКАЧАТЬ");
 }
 
@@ -4525,7 +4552,7 @@ static void DrawRegions(HDC dc)
 static void DrawMaps(HDC dc)
 {
     PageTop(dc, s_regions ? L"Карты областей" : L"Карта", s_mapsPressed == (s_regions ? R_BACK : M_BACK),
-            s_regions ? 412 : 400);
+            s_regions ? 412 : 408);
     if (s_regions)
         DrawRegions(dc);
     else

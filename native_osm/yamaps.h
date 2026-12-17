@@ -52,6 +52,7 @@ struct Config {
     int     detail;         // the vector map's detail: 0 auto, 1 full, 2 medium, 3 fast (VTileSetDetail(detail - 1))
     int     log;            // the log kept (OSMapsCE_<boot>.log; the user 2026-10-29: off by default)
     int     tilt;           // the third person's view (its button: heading-up from z15; tilt.cpp, ring.cpp)
+    int     buildings3d;    // ... the buildings as boxes in it from z16 (bld3d.cpp; the trial 2026-12-17): kBldSeeThrough | kBldLow, 4 solid, 0 none
     int     trafficTtlMin;  // traffic image is considered fresh this long
     int     yandexLimit;    // requests per day per traffic provider
     int     twogisLimit;
@@ -372,6 +373,8 @@ void       VTileInit();     // before the download thread starts
 // then the local name; Russian: no name:ru - the local name in Russian letters (translit.h RuName). The tiles
 // parsed and their labels dropped: the base map to be drawn again.
 void       VTileNameLang(const char* code);
+int        VTileNumber(const unsigned char* p, int n);   // a tag's value message as a number (the heights'; the tests')
+void       VTileBuildings(int style);   // the settings' 3D buildings (ini buildings3d; 0 none): the parsed tiles again
 MapRequest VTileData(const MapRequest& r);   // the data tile (VEC_ZBASE + z) a shown tile is drawn from
 MapRequest VTileDataAt(const MapRequest& r, int maxz);   // ... with data tiles up to zoom maxz (a pack: VEC_PACKZ)
 bool       VTileRender(const MapRequest& r, const unsigned char* data, int len, Image* out);   // data NULL: parsed already
@@ -412,11 +415,43 @@ double TiltEase(double shown, double target, DWORD ms);
 int MarkAt(const POINT* pts, const bool* on, int n, int x, int y, int r);
 bool MarkSeen(double x, double y, int w, int h, int r);   // a sign r px round (x, y) on a w x h screen
 bool TiltPoint(const Tilt& t, double fx, double fy, double* sx, double* sy);   // false: in the fog
+double TiltAhead(const Tilt& t, double sy);   // the depth ahead of the car on a screen row (the sky: the fog's)
 void TiltProject(const Tilt& t, double fx, double fy, double* sx, double* sy);   // the same, no fog
 bool TiltRow(const Tilt& t, double sy, double* fy, double* k, double* fade);   // a screen row: the flat row fy, its
                                 // x = sx * k, the fog over it 0..1; false: all fog
 void TiltFog(const Tilt& t, double sy, bool night, unsigned char rgb[3]);   // the fog's colour at a screen row
 bool TiltClip(const Tilt& t, double* x0, double* y0, double* x1, double* y1);   // a flat line cut to the seen part
+
+// bld3d.cpp: the buildings as boxes in the third person's view (the trial 2026-12-17, ini buildings3d): a z14 data
+// tile's buildings kept as vtile.cpp parses it (its lock held), drawn into the tilted frame from z16
+enum { kBldMinZ = 16, kBldDefaultM = 6, kBldDraw = 1200 };   // kBldDraw: the nearest drawn a frame at most
+// The styles (the user 2026-12-17: the cross streets hidden behind the buildings): the faces half over the map; half as
+// high, kBldLowM at most. ini buildings3d: 1 see-through, 2 low, 3 both, 4 solid (0 none)
+enum { kBldSeeThrough = 1, kBldLow = 2, kBldLowM = 8 };
+void BldInit();
+int  BldHeightM(int tagged);   // a building's height, m: the tagged one (0: none - the default), 3..250
+bool BldBegin(const MapRequest& key);   // a data tile's buildings to be kept; false: kept already
+void BldRing(const short* xy, int n, int heightM);   // its next ring (tile units): an exterior one starts a building,
+                                                     // a hole joins the last
+void BldEnd();
+int  BldCount(const MapRequest& key);   // the buildings kept of a data tile (-1: none)
+int  BldHeight(const MapRequest& key, int i);   // ... the i-th one's height, m (-1: none)
+bool BldBox(const MapRequest& key, int i, short box[4]);   // ... its box: x0, y0, x1, y1 (tile units)
+// The frame drawn into: its top row (stride in pixels: a DIB's negative), the view (vx, vy world px of zoom z, the
+// angle as TiltWarp's), metres a px there
+struct BldFrame { unsigned short* top; int stride, w, h; double vx, vy, angle, mpp; int z; bool night; int style; };
+int  Bld3dDraw(const Tilt& t, const BldFrame& f);   // the buildings drawn
+
+// spans.cpp: the scanline fillers' shared pieces (vtile.cpp, bld3d.cpp): a row's crossings (px, 16.16) kept sorted in
+// xs (cap at most), the row filled even-odd between them (w px wide); qsort's order of structs by their first int; a
+// log's frame times: true every kFrameTimesN frames (their sums then in t: ms, the longest, a, b)
+void SpanInsert(int* xs, int& nx, int cap, int x);
+void SpanFill(unsigned short* row, const int* xs, int nx, int w, unsigned short color, bool half);   // half: Half565
+unsigned short Half565(unsigned short a, unsigned short b);
+int  CmpFirstInt(const void* a, const void* b);
+enum { kFrameTimesN = 30 };
+struct FrameTimes { DWORD ms, max; int frames, a, b; };
+bool FrameTimesAdd(FrameTimes& t, DWORD ms, int a, int b);
 
 // ring.cpp: the third person's frame out of the map's rings. A ring: a square canvas that wraps (a world px of the
 // view's zoom at ((wx >> shift) mod size, (wy >> shift) mod size)), top: its top row (a DIB's: stride negative), the part

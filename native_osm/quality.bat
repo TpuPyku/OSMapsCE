@@ -6,7 +6,8 @@ rem   quality.bat vtile [mutate]     vtile.cpp
 rem   quality.bat voice [mutate]     voice.cpp (the voice prompts)
 rem   quality.bat ui                 lanes.cpp, segpick.cpp, lang.cpp (test_ui)
 rem   quality.bat track [mutate]     track.cpp (a trip's track)
-rem   quality.bat                    all five
+rem   quality.bat bld3d [mutate]     bld3d.cpp, spans.cpp (the 3D buildings)
+rem   quality.bat                    all six
 rem The tools: VestaHome\tools (the sibling repo). Needs: pip install lizard coverage;
 rem OpenCppCoverage (winget install OpenCppCoverage.OpenCppCoverage). Exit code: the findings.
 setlocal
@@ -18,6 +19,7 @@ if "%1"=="vtile" goto vtile
 if "%1"=="voice" goto voice
 if "%1"=="ui" goto ui
 if "%1"=="track" goto track
+if "%1"=="bld3d" goto bld3d
 
 :offline
 set CPP=fling.cpp zoomanim.cpp trafshade.cpp layers.cpp offline.cpp offsearch.cpp offdata.cpp vpack.cpp offmaps.cpp
@@ -64,6 +66,25 @@ if "%2"=="mutate" (
 )
 call .\test_vtile.bat build >nul
 if "%1"=="vtile" exit /b %BAD%
+
+:bld3d
+set COVER=1
+call .\test_bld3d.bat >obj\test_bld3d.log 2>&1 || (type obj\test_bld3d.log & echo === the 3D buildings' tests fail & exit /b 1)
+set COVER=
+"%OCC%" --quiet --sources "%CD%\bld3d.cpp" --sources "%CD%\spans.cpp" --export_type cobertura:obj\btest\cov.xml -- obj\btest\test_bld3d.exe >nul
+echo === crapper: bld3d
+python %TOOLS%\crapper.py --cobertura obj\btest\cov.xml bld3d.cpp spans.cpp
+set /a BAD=%BAD%+%errorlevel%
+echo === dryer: bld3d
+python %TOOLS%\dryer.py bld3d.cpp spans.cpp test_bld3d.cpp
+set /a BAD=%BAD%+%errorlevel%
+if "%2"=="mutate" (
+  echo === mutator: bld3d
+  python %TOOLS%\mutator.py --build ".\test_bld3d.bat build" --test "obj\btest\test_bld3d.exe" --timeout 60 bld3d.cpp spans.cpp
+  set /a BAD=%BAD%+%errorlevel%
+)
+call .\test_bld3d.bat build >nul
+if "%1"=="bld3d" exit /b %BAD%
 
 :voice
 set COVER=1
