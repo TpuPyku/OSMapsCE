@@ -483,26 +483,27 @@ static void OverviewOf(const char* body, Overview* o)
     Copy(o->date, sizeof(o->date), JKey(ov, "date"));
 }
 
-static DWORD WINAPI ListThread(LPVOID)
+// The catalog: the bucket, then our server (each once: no waits), then GitHub with its waits
+static bool CatalogGet(unsigned char** body, int* len, int* status, int* err)
 {
     char url[256];
     _snprintf(url, sizeof(url), "%scatalog.json", kAssets);
+    static const char* const kFirst[] = { kBucketCatalog, kServerCatalog };
+    for (int i = 0; i < 3; i++) {
+        free(*body);
+        *body = NULL;
+        *err = i < 2 ? GetUrl(kFirst[i], NULL, body, len, status) : GetAgain(url, body, len, status);
+        if (*err == NET_OK && *status == 200 && *body)
+            return true;
+    }
+    return false;
+}
+
+static DWORD WINAPI ListThread(LPVOID)
+{
     unsigned char* body = NULL;
     int len = 0, status = 0, err = NET_OK;
-    static const char* const kFirst[] = { kBucketCatalog, kServerCatalog };   // (each once: no waits)
-    bool ok = false;
-    for (int i = 0; i < 2 && !ok; i++) {
-        free(body);
-        body = NULL;
-        err = GetUrl(kFirst[i], NULL, &body, &len, &status);
-        ok = err == NET_OK && status == 200 && body;
-    }
-    if (!ok) {
-        free(body);
-        body = NULL;
-        err = GetAgain(url, &body, &len, &status);
-        ok = err == NET_OK && status == 200 && body;
-    }
+    bool ok = CatalogGet(&body, &len, &status, &err);
     static MapRegion got[kMaxRegions];
     int n = ok ? MapsCatalog((const char*)body, got, kMaxRegions) : 0;
     char disk[256] = "", files[256] = "";

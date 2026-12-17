@@ -175,6 +175,8 @@ static char  s_apiQuery[512];
 // its addresses): s_srvCat 0 - no answer, 1 - a catalog of three regions, 2 - 404 (not put there yet); s_ghCat - GitHub
 // asked for the catalog
 static int   s_srvCat, s_ghCat;
+static int   s_bucketCat, s_srvAsked;   // the bucket in Yandex Object Storage before both (2026-12-16): 1 - four regions;
+                                        // s_srvAsked - the own server asked for the catalog
 static char  s_filesAsked[1024];   // the own server's paths asked (s_withDisk 2: the catalog tells it, 2026-11-09)
 
 static char* FileBytes(const wchar_t* name, int* len)   // a file of obj\test (malloc)
@@ -244,6 +246,10 @@ static int FakeGet(const char* host, bool, const char* path, unsigned char** bod
     s_asked++;
     *body = (unsigned char*)malloc(1);
     *len = 0;
+    if (!strcmp(host, "storage.yandexcloud.net") && !strcmp(path, "/osmapsce-maps/maps/catalog.json") && s_bucketCat)
+        return Body("{\"regions\":[{\"name\":\"a1\",\"zip\":\"a1.zip\"},{\"name\":\"a2\",\"zip\":\"a2.zip\"},"
+                    "{\"name\":\"a3\",\"zip\":\"a3.zip\"},{\"name\":\"a4\",\"zip\":\"a4.zip\"}]}", body, len, status);
+    s_srvAsked += !strcmp(host, "osmapsce.duckdns.org") && !strcmp(path, "/maps/catalog.json");
     if (!strcmp(host, "osmapsce.duckdns.org") && !strcmp(path, "/maps/catalog.json") && s_srvCat) {
         if (s_srvCat == 2) {
             *status = 404;
@@ -611,6 +617,12 @@ static void DownloadChecks()
     s_ghCat = 0;
     Check(MapsList() && WaitMaps() && MapsCount() == 3 && !s_ghCat, "job: the catalog from the own server, GitHub not asked",
           NULL);
+    s_bucketCat = 1;
+    s_srvAsked = 0;
+    s_ghCat = 0;
+    Check(MapsList() && WaitMaps() && MapsCount() == 4 && !s_srvAsked && !s_ghCat,
+          "job: the catalog from the bucket first, the server and GitHub not asked", NULL);
+    s_bucketCat = 0;
     s_srvCat = 2;
     s_ghCat = 0;
     Check(MapsList() && WaitMaps() && MapsCount() == 2 && s_ghCat == 1, "job: not on the server (404) - GitHub's", NULL);
