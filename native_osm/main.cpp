@@ -4711,6 +4711,22 @@ static void DrawJunction(HDC dc, int top)
 }
 
 // The big card of the next manoeuvre at its place moved by (dx, dy): the sign, the distance, what to do, the street
+// VestaHome's map widget (492 x 276): the manoeuvre small at the top left (the user 2026-12-17: the full card took half
+// of the view) - the turn, the distance, the street in one line
+static void DrawGuideMini(HDC dc, int x, int y, const RouteInfo& ri)
+{
+    RECT p = { x, y, x + 200, y + 64 };
+    Card(dc, p, 18);
+    RECT sq = { x + 10, y + 10, x + 54, y + 54 };
+    Tile(dc, sq, kOrange, kOrange, 22);
+    DrawTurn(dc, sq, ri.turn, kInk);
+    wchar_t d[32], verb[112], street[112];
+    FmtDist(d, 32, ri.nextM);
+    Text(dc, s_fontStreet, kText, x + 64, y + 6, x + 194, y + 34, DT_LEFT, d);
+    VNavSplit(ri.text, verb, street, 112);
+    Text(dc, s_fontSmall, kTextDim, x + 64, y + 34, x + 194, y + 58, DT_LEFT, street[0] ? street : verb);
+}
+
 static void DrawGuideCard(HDC dc, int dx, int dy, const RouteInfo& ri)
 {
     wchar_t d[32], num[16];
@@ -7356,9 +7372,7 @@ static void VhTick()
     int x0 = g_cfg.mapX + (g_cfg.mapW - s_vhW) / 2, y0 = g_cfg.mapY + (g_cfg.mapH - s_vhH) / 2, stride = BackStride();
     if (guide) {
         y0 += (int)(g_cfg.mapH * kCarAhead) + 90 - s_vhH / 2;   // the car 90 px above the picture's bottom, over the trip
-        RouteInfo card = ri;
-        card.thenText = NULL;   // (no room for the next one here)
-        DrawGuideCard(dc, x0 + 12 - 16, y0 + 12 - 56, card);
+        DrawGuideMini(dc, x0 + 12, y0 + 12, ri);
         RECT trip = { x0 + 12, y0 + s_vhH - 60, x0 + s_vhW - 12, y0 + s_vhH - 8 };
         Card(dc, trip, 26);
         DrawTripColumns(dc, ri, x0 + s_vhW / 2 - 150, 150, trip.top + 3);
