@@ -411,6 +411,9 @@ static const char kAssets[] = "https://github.com/TpuPyku/OSMapsCE/releases/down
 // The catalog first from the maps' own server (the user 2026-11-22: GitHub's storage, some of its addresses, out of
 // reach by TLS 1.2 - "the catalog not got"); asked once (through a modem the server's address is closed: no waits)
 static const char kServerCatalog[] = "http://osmapsce.duckdns.org/maps/catalog.json";
+// ... and before it the bucket in Yandex Object Storage (the user 2026-12-16: reachable with the mobile internet's
+// white lists, the server and GitHub not; TLS 1.2, GlobalSign's root - in trust_anchors.inc)
+static const char kBucketCatalog[] = "https://storage.yandexcloud.net/osmapsce-maps/maps/catalog.json";
 enum { kMaxRegions = 200 };
 
 static MapRegion        s_reg[kMaxRegions];
@@ -480,20 +483,27 @@ static void OverviewOf(const char* body, Overview* o)
     Copy(o->date, sizeof(o->date), JKey(ov, "date"));
 }
 
-static DWORD WINAPI ListThread(LPVOID)
+// The catalog: the bucket, then our server (each once: no waits), then GitHub with its waits
+static bool CatalogGet(unsigned char** body, int* len, int* status, int* err)
 {
     char url[256];
     _snprintf(url, sizeof(url), "%scatalog.json", kAssets);
-    unsigned char* body = NULL;
-    int len = 0, status = 0;
-    int err = GetUrl(kServerCatalog, NULL, &body, &len, &status);
-    bool ok = err == NET_OK && status == 200 && body;
-    if (!ok) {
-        free(body);
-        body = NULL;
-        err = GetAgain(url, &body, &len, &status);
-        ok = err == NET_OK && status == 200 && body;
+    static const char* const kFirst[] = { kBucketCatalog, kServerCatalog };
+    for (int i = 0; i < 3; i++) {
+        free(*body);
+        *body = NULL;
+        *err = i < 2 ? GetUrl(kFirst[i], NULL, body, len, status) : GetAgain(url, body, len, status);
+        if (*err == NET_OK && *status == 200 && *body)
+            return true;
     }
+    return false;
+}
+
+static DWORD WINAPI ListThread(LPVOID)
+{
+    unsigned char* body = NULL;
+    int len = 0, status = 0, err = NET_OK;
+    bool ok = CatalogGet(&body, &len, &status, &err);
     static MapRegion got[kMaxRegions];
     int n = ok ? MapsCatalog((const char*)body, got, kMaxRegions) : 0;
     char disk[256] = "", files[256] = "";

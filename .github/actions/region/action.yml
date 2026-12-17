@@ -13,7 +13,7 @@ runs:
     - uses: actions/setup-python@v6
       with:
         python-version: '3.12'
-    - run: pip install osmium pmtiles
+    - run: pip install osmium pmtiles boto3
       shell: bash
     # with the secrets (the user 2026-10-30: GitHub's downloads slow): the region whole - its tiles cut out of
     # Protomaps' build too - onto the maps' own server by SFTP (offline/sftpstore.py, the user 2026-11-09: Yandex

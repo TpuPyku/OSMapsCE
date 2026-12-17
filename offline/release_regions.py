@@ -32,6 +32,7 @@ import make_graph
 import make_outlines
 import make_region
 import pmextract
+import s3store
 import sftpstore
 import yadisk
 
@@ -345,9 +346,10 @@ def catalog(dist, previous=None, known=()):
 
 
 def store(env, folder):
-    """Where the regions whole go: the maps' own server when its key is a secret (the user 2026-11-09: Yandex Disk's
+    """Where the regions whole go: the bucket in Yandex Object Storage when its key is a secret (the user 2026-12-16:
+    reachable with the mobile internet's white lists), else the maps' own server (the user 2026-11-09: Yandex Disk's
     upload limit ran out), else Yandex Disk with its token, else None (the release's graphs alone)."""
-    own = sftpstore.from_env(env, folder)
+    own = s3store.from_env(env) or sftpstore.from_env(env, folder)
     if own or not env.get('YANDEX_DISK_TOKEN'):
         return own
     return yadisk.Disk(env['YANDEX_DISK_TOKEN'])
@@ -356,7 +358,8 @@ def store(env, folder):
 def also_disk(env):
     """Yandex Disk as well as the own server: only on the schedule's run (MAPS_DISK_TOO, the user 2026-11-12: its
     upload limit - twice a month), with its token."""
-    own = env.get('MAPS_SSH_KEY') and env.get('MAPS_HOST')   # (without it the disk is the store itself)
+    own = (env.get('MAPS_SSH_KEY') and env.get('MAPS_HOST')) or env.get('YC_S3_BUCKET')   # (without a store the
+    # disk is the store itself)
     if not env.get('MAPS_DISK_TOO') or not env.get('YANDEX_DISK_TOKEN') or not own:
         return None
     return yadisk.Disk(env['YANDEX_DISK_TOKEN'])
