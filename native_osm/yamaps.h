@@ -280,6 +280,19 @@ struct JBuf { char* p; int n, cap; };                // a growing 0-terminated t
 void  JPut(JBuf& b, const char* s, int n = -1);
 void  JPutf(JBuf& b, const char* fmt, ...);
 void  JPutStr(JBuf& b, const char* s, int n);       // a JSON string: quoted, escaped, control characters left out
+// How many of the n items (sorted by their KeyOf(item), the caller's) are below key: binary search
+template <class T, class K> DWORD OffBelow(const T* items, DWORD n, K key)
+{
+    DWORD lo = 0, hi = n;
+    while (lo < hi) {
+        DWORD m = (lo + hi) / 2;
+        if (KeyOf(items[m]) < key)
+            lo = m + 1;
+        else
+            hi = m;
+    }
+    return lo;
+}
 
 // route.cpp - search (Photon, Nominatim) and the route (OSRM) with its guidance; OSM data, public servers
 #include "geocode.h"   // SearchHit
