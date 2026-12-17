@@ -89,6 +89,25 @@ static void TestLang()
     Check(Tr(g) == g, "the order changed: dropped");
     Check(!wcscmp(Tr(L"%d%% f"), L"%d%% f ok"), "%% is no argument");
 
+    // a format ends at its letter (a-z, A-Z; l, h a length): what follows it is text
+    n = Load("%zA a\t%zB a\n"
+             "%aX b\t%aY b\n"
+             "%ZA c\t%ZB c\n"
+             "%Az d\t%Ay d\n"
+             "%%d e\t%%s e\n"
+             "%5d f\t%5s f\n"
+             "%ld g\t%lu g\n"
+             "%hd h\t%hu h\n"
+             "#x\tcomment\n"
+             "a#\tb#\n");
+    Check(n == 6, "formats: the letters' ends, %% passed over, the lengths l, h, digits; a comment with a tab");
+    Check(!wcscmp(Tr(L"a#"), L"b#"), "a # inside a line: a pair");
+    Check(!wcscmp(Tr(L"%%d e"), L"%%s e"), "%%d: no format");
+    const wchar_t* ld = L"%ld g";
+    Check(Tr(ld) == ld, "%ld into %lu: dropped");
+    n = Load("#name A name longer than its room\nk\tv\n");
+    Check(n == 1 && !wcscmp(LangName(), L"A name longer than its "), "a long name: cut to its room");
+
     // many lines: a table that holds them all, or stops without harm
     enum { kLines = 3000 };
     static char big[kLines * 24];
@@ -96,13 +115,79 @@ static void TestLang()
     for (int i = 0; i < kLines; i++)
         at += sprintf(big + at, "k%d\tv%d\n", i, i);
     n = LangFromBytes(big, at);
-    Check(n > 0 && n <= kLines, "too many lines: no harm");
+    Check(n == 900, "too many lines: the first 900 (kMaxKept) kept");
     Check(!wcscmp(Tr(L"k1"), L"v1"), "the first ones found");
     Check(n == 0 || Load("#name Y\nk\tv\n") == 1, "loaded again");
     LangOff();
     Check(Tr(key) == key, "off: Russian again");
     Check(LangFromBytes("", 0) == 0, "an empty file");
     LangOff();
+}
+
+// A file of Lang\ beside the exe (LangInit's folder); NULL text: deleted.
+static void LangFile(const char* name, const char* text)
+{
+    char path[MAX_PATH];
+    GetModuleFileNameA(NULL, path, MAX_PATH);
+    strcpy(strrchr(path, '\\') + 1, "Lang");
+    CreateDirectoryA(path, NULL);
+    strcat(path, "\\");
+    strcat(path, name);
+    if (!text) {
+        DeleteFileA(path);
+        return;
+    }
+    FILE* f = fopen(path, "wb");
+    fputs(text, f);
+    fclose(f);
+}
+
+// The languages' files (LangInit, LangStep): the one of the ini on, the others read when chosen, Russian among them;
+// a code of 1-7 letters.
+static void TestLangFiles()
+{
+    const char* map = "\xD0\x9A\xD0\xB0\xD1\x80\xD1\x82\xD0\xB0";   // Карта
+    char text[64];
+    sprintf(text, "#name Seven\n%s\tS\n", map);
+    LangFile("abcdefg.txt", text);
+    LangFile("abcdefgh.txt", text);
+    LangFile(".txt", text);
+    sprintf(text, "%s\tKarte\n", map);   // no name: the file's
+    LangFile("de.txt", text);
+    sprintf(text, "\xEF\xBB\xBF#name English\r\n%s\tMap\r\n", map);
+    LangFile("en.txt", text);
+    LangFile("xx.txt", "");
+    sprintf(text, "# Zed\n#name Zed\n%s\tZ\n", map);
+    LangFile("z.txt", text);
+    LangInit("en");
+    const wchar_t* key = L"Карта";
+    Check(!strcmp(LangCode(), "en") && !wcscmp(LangName(), L"English") && !wcscmp(Tr(key), L"Map"),
+          "lang files: the ini's one on");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "de") && !wcscmp(LangName(), L"de") && !wcscmp(Tr(key), L"Karte"),
+          "lang files: no name in the file - its file's");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "abcdefg") && !wcscmp(LangName(), L"Seven") && !wcscmp(Tr(key), L"S"),
+          "lang files: the first, a code of 7 (8 and none: no language)");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "") && !wcscmp(LangName(), L"Русский") && Tr(key) == key, "lang files: before the first - Russian");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "z") && !wcscmp(LangName(), L"Zed") && !wcscmp(Tr(key), L"Z"),
+          "lang files: back from Russian - the last, a code of 1");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), ""), "lang files: an empty file - Russian");
+    LangStep(1);
+    Check(!strcmp(LangCode(), "abcdefg"), "lang files: on from Russian - the first");
+    LangStep(1);
+    LangStep(1);
+    Check(!strcmp(LangCode(), "en") && !wcscmp(Tr(key), L"Map"), "lang files: one read before - kept");
+    LangFile("xx.txt", NULL);
+    LangStep(1);
+    Check(!strcmp(LangCode(), ""), "lang files: its file gone - Russian");
+    LangOff();
+    const char* files[] = { "abcdefg.txt", "abcdefgh.txt", ".txt", "de.txt", "en.txt", "z.txt" };
+    for (int i = 0; i < 6; i++)
+        LangFile(files[i], NULL);
 }
 
 // The recent addresses of "Куда едем?" (the user 2026-11-21): the newest first, at most kRecentMax, the same place
@@ -507,6 +592,7 @@ int main()
     TestStart();
     TestSegPick();
     TestLang();
+    TestLangFiles();
     TestLanes();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
