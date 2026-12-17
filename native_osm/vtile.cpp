@@ -113,6 +113,7 @@ struct Feat {
     unsigned char rank;         // the names: 0 the biggest (a city, a main road) .. 2
     unsigned char minz;         // the name shown from this zoom (places: by their size, PlaceMinZoom)
     signed char level;          // the floor: -1.. a tunnel, 0 the ground, 1.. a bridge (Level)
+    unsigned char hm;           // a building's height, m (BldHeightM)
 };
 
 struct VTile {
@@ -272,14 +273,14 @@ static bool s_nameRu = true;
 // The tags read: a feature's class (Protomaps: "kind", its finer "kind_detail"), its name and the two in the
 // interface's language (when there is one: "Киев", not "Київ"), a house number (its own key), a bridge or tunnel
 // (OpenMapTiles' "brunnel") - strings; a place's rank, capital level and population, Protomaps' is_bridge, is_tunnel,
-// OpenMapTiles' layer (OSM's: a bridge's floor) - numbers (0: none)
+// OpenMapTiles' layer (OSM's: a bridge's floor), a building's height (Protomaps': a double) - numbers (0: none)
 enum { T_CLASS, T_DETAIL, T_NAME, T_NAME1, T_NAME2, T_NAME3, T_HOUSE, T_BRUNNEL, T_STRINGS, T_RANK = T_STRINGS, T_CAPITAL,
-       T_POPULATION, T_BRIDGE, T_TUNNEL, T_LAYER, T_COUNT };
+       T_POPULATION, T_BRIDGE, T_TUNNEL, T_LAYER, T_HEIGHT, T_COUNT };
 static const char* const kTagKeys[T_COUNT][2] = { { "class", "kind" }, { "kind_detail" }, { "name" },
                                                    { s_nameKey }, { "name:latin" }, { "name:en" },
                                                    { "housenumber", "addr_housenumber" }, { "brunnel" }, { "rank" },
                                                    { "capital" }, { "population" }, { "is_bridge" }, { "is_tunnel" },
-                                                   { "layer" } };
+                                                   { "layer" }, { "height", "render_height" } };
 
 // A layer's name and the indexes of its keys of the tags read (-1 none); its values in s_vals (the strings) and
 // s_nums (as numbers)
@@ -311,25 +312,53 @@ static int StringNumber(const Pb& s)
     return s.end - s.p == 1 ? *s.p - '0' : 0;
 }
 
-static int NumberValue(Pb v)   // int (field 4), uint (5), sint (6), bool (7), a string (1: StringNumber); else 0
+// A double's (8 bytes, little endian) or a float's (4) whole part in integers (the unit's ARM has no FPU): toward 0;
+// past an int - 0
+static unsigned int Le32(const unsigned char* p)
+{
+    return (unsigned int)p[3] << 24 | p[2] << 16 | p[1] << 8 | p[0];
+}
+
+static int RealInt(const unsigned char* p, int n)
+{
+    bool dbl = n == 8;
+    unsigned int hi = Le32(p + n - 4), lo = dbl ? Le32(p) : 0;
+    int top = dbl ? 20 : 23;   // the mantissa's bits in hi
+    int e = dbl ? (int)(hi >> 20 & 0x7FF) - 1023 : (int)(hi >> 23 & 0xFF) - 127;
+    if (e < 0 || e > 30)
+        return 0;
+    unsigned int m = (hi & ((1u << top) - 1)) | 1u << top;   // the value: m 2^(e - top), lo's bits under it
+    unsigned int x = e <= top ? m >> (top - e) : m << (e - top) | lo >> (32 - e + top);
+    return hi >> 31 ? -(int)x : (int)x;
+}
+
+static int VarintNumber(int field, unsigned int x, int n)   // int (field 4), uint (5), bool (7), sint (6); else n
+{
+    if (field == 4 || field == 5 || field == 7)
+        return (int)x;
+    return field == 6 ? (int)((x >> 1) ^ (0 - (x & 1))) : n;
+}
+
+static int FixedNumber(Pb& v, unsigned int tag, int n)   // a double (field 3), a float (2): its whole part; else n
+{
+    int len = tag == (3 << 3 | 1) ? 8 : tag == (2 << 3 | 5) ? 4 : 0;
+    if (len && v.end - v.p >= len)
+        n = RealInt(v.p, len);
+    Skip(v, tag & 7);
+    return n;
+}
+
+static int NumberValue(Pb v)   // a number (VarintNumber, FixedNumber), a string (field 1: StringNumber); else 0
 {
     int n = 0;
     while (v.p < v.end) {
         unsigned int tag = Varint(v);
-        int field = tag >> 3;
-        if (tag == (1 << 3 | 2)) {   // (field 1, length-delimited)
+        if (tag == (1 << 3 | 2))   // (field 1, length-delimited)
             n = StringNumber(Sub(v));
-            continue;
-        }
-        if ((tag & 7) != 0) {
-            Skip(v, tag & 7);
-            continue;
-        }
-        unsigned int x = Varint(v);
-        if (field == 4 || field == 5 || field == 7)
-            n = (int)x;
-        else if (field == 6)
-            n = (int)((x >> 1) ^ (0 - (x & 1)));
+        else if ((tag & 7) == 0)
+            n = VarintNumber(tag >> 3, Varint(v), n);
+        else
+            n = FixedNumber(v, tag, n);
     }
     return n;
 }
@@ -586,6 +615,7 @@ static bool DecodeFeature(Pb f, const LayerHead& h, VTile& t)
     ft.rank = (unsigned char)row->rank;
     ft.minz = (unsigned char)(row->kind == K_PLACE ? PlaceMinZoom(tg, row->rank) : 0);
     ft.level = (signed char)Level(tg);
+    ft.hm = (unsigned char)BldHeightM(tg.n[T_HEIGHT - T_STRINGS]);
     if (!DecodeGeometry(geom, t, ft))
         return false;
     const Pb* latin = s_nameRu && !tg.s[T_NAME1].p ? &tg.s[T_NAME2] : NULL;   // (Russian letters wanted)
@@ -727,6 +757,19 @@ static void LabelsFrom(const VTile& t)
     set->useTick = GetTickCount();
 }
 
+// A z14 data tile's buildings to bld3d.cpp (the third person's view's boxes; with the switch on: the memory)
+static void BuildingsFrom(const VTile& t)
+{
+    if (!g_cfg.buildings3d || t.key.z != VEC_ZBASE + VEC_MAXZ || !BldBegin(t.key))
+        return;
+    for (int i = 0; i < t.nf; i++)
+        for (int pi = 0; t.f[i].kind == K_BUILDING && pi < t.f[i].nparts; pi++) {
+            const int* part = t.parts + (t.f[i].part0 + pi) * 2;
+            BldRing(t.pts + part[0] * 2, part[1], t.f[i].hm);
+        }
+    BldEnd();
+}
+
 static bool DecodeTile(VTile& t, const unsigned char* data, int len)   // false = out of memory
 {
     Pb b = { data, data + len }, layer;
@@ -753,6 +796,7 @@ static VTile* Parsed(const MapRequest& key, const unsigned char* data, int len)
     slot->key = key;
     slot->useTick = GetTickCount();
     LabelsFrom(*slot);
+    BuildingsFrom(*slot);
     return slot;
 }
 
@@ -806,11 +850,6 @@ static void AddEdge(int& ne, int x0, int y0, int x1, int y1)   // 1/16 px
     e.x = (int)((((__int64)x0 << 16) + slope * (r0 * 16 + 8 - y0)) / 16);
 }
 
-static int CmpEdge(const void* a, const void* b)
-{
-    return ((const Edge*)a)->r0 - ((const Edge*)b)->r0;
-}
-
 static int s_act[4096];   // the edges crossing the row
 static int s_nact;
 
@@ -833,18 +872,6 @@ static int Activate(int next, int ne, int r)   // the edges starting at row r (s
     return next;
 }
 
-static void InsertSorted(int& nx, int x)   // insertion sort: few crossings per row
-{
-    if (nx >= 1024)
-        return;
-    int j = nx++;
-    while (j > 0 && s_xs[j - 1] > x) {
-        s_xs[j] = s_xs[j - 1];
-        j--;
-    }
-    s_xs[j] = x;
-}
-
 static int Crossings(int r)   // row r's crossings into s_xs, sorted; the edges past it dropped; their count
 {
     int nx = 0;
@@ -854,36 +881,23 @@ static int Crossings(int r)   // row r's crossings into s_xs, sorted; the edges 
             s_act[i] = s_act[--s_nact];
             continue;
         }
-        InsertSorted(nx, e.x);
+        SpanInsert(s_xs, nx, 1024, e.x);
         e.x += e.dx;
         i++;
     }
     return nx;
 }
 
-static void FillRow(unsigned short* row, int nx, unsigned short color)   // even-odd between the crossings
-{
-    for (int i = 0; i + 1 < nx; i += 2) {
-        int a = (s_xs[i] + 0x7FFF) >> 16, b = (s_xs[i + 1] + 0x7FFF) >> 16;   // centres inside [xa, xb)
-        if (a < 0)
-            a = 0;
-        if (b > TILE)
-            b = TILE;
-        for (int x = a; x < b; x++)
-            row[x] = color;
-    }
-}
-
 static void FillEdges(unsigned short* bits, int ne, unsigned short color)
 {
     if (!ne)
         return;
-    qsort(s_edges, ne, sizeof(Edge), CmpEdge);
+    qsort(s_edges, ne, sizeof(Edge), CmpFirstInt);   // (by r0)
     int rmax = LastRow(ne), next = 0;
     s_nact = 0;
     for (int r = s_edges[0].r0; r < rmax; r++) {
         next = Activate(next, ne, r);
-        FillRow(bits + (TILE - 1 - r) * TILE, Crossings(r), color);   // bottom-up rows, 512 bytes each
+        SpanFill(bits + (TILE - 1 - r) * TILE, s_xs, Crossings(r), TILE, color);   // bottom-up rows, 512 bytes each
     }
 }
 
@@ -1250,6 +1264,7 @@ bool VTileLocal(const MapRequest& r, Image* out, bool draft)
 void VTileInit()   // before the download thread starts
 {
     InitializeCriticalSection(&s_cs);
+    BldInit();
 }
 
 void VTileNameLang(const char* code)
@@ -1649,16 +1664,9 @@ static void DrawPass(LabelView& v, const LabelPass& p, int zd)   // the labels o
 
 static void LogLabelTime(DWORD ms, int shown)   // for the unit's log: turned text may be slow there (every 30 frames)
 {
-    static DWORD s_ms, s_max;
-    static int s_frames, s_shown;
-    s_ms += ms;
-    s_max = ms > s_max ? ms : s_max;
-    s_shown += shown;
-    if (++s_frames == 30) {
-        Log("vtile: labels %d per frame, %lu ms avg, %lu max", s_shown / 30, s_ms / 30, s_max);
-        s_ms = s_max = 0;
-        s_frames = s_shown = 0;
-    }
+    static FrameTimes s_t;
+    if (FrameTimesAdd(s_t, ms, shown, 0))
+        Log("vtile: labels %d per frame, %lu ms avg, %lu max", s_t.a / kFrameTimesN, s_t.ms / kFrameTimesN, s_t.max);
 }
 
 // The names of the view's data tiles over the frame: (cx, cy) the screen point of the view's world point (vx, vy) at

@@ -2575,6 +2575,19 @@ static void TiltFrame(const Tilt& t, double vx, double vy, double angle)
              -stride);
 }
 
+// The buildings' boxes over the tilted frame (bld3d.cpp; the trial 2026-12-17, ini buildings3d): the vector map's, z16 up
+static void BuildingsFrame(const Tilt& t, double vx, double vy, double angle)
+{
+    if (!g_cfg.buildings3d || !g_cfg.vector || g_cfg.z < kBldMinZ)
+        return;
+    const int W = s_rotated.w, H = s_rotated.h, stride = ((W * 2 + 3) & ~3) / 2;
+    double lon, lat;
+    WorldToGeo(vx, vy, g_cfg.z, &lon, &lat);
+    BldFrame f = { s_rotatedBits + (H - 1) * stride, -stride, W, H, vx, vy, angle,
+                   156543.034 * cos(lat * M_PI / 180) / (1 << g_cfg.z), g_cfg.z, g_cfg.night != 0 };
+    Bld3dDraw(t, f);
+}
+
 // A point of the turned map (offsets x, y from the map's centre) on the screen: tilted in the third person's view;
 // false: in its fog
 static bool Lift(const Tilt* t, double* x, double* y)
@@ -3998,10 +4011,12 @@ static void DrawMap(HDC dc)
         if (rotate) {   // turned again only when something moved
             int tz = tilt ? g_cfg.z : -1;
             if (s_rotStamp != s_ringStamp || s_rotVx != vx || s_rotVy != vy || s_rotAngle != angle || s_rotTilt != tz) {
-                if (tilt)
+                if (tilt) {
                     TiltFrame(*tilt, vx, vy, angle);
-                else
+                    BuildingsFrame(*tilt, vx, vy, angle);
+                } else {
                     RotateRing(vx, vy, angle);
+                }
                 s_rotTilt = tz;
                 s_rotStamp = s_ringStamp;
                 s_rotVx = vx;

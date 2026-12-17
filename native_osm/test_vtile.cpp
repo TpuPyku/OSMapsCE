@@ -856,6 +856,78 @@ static bool Near(double a, double b)
     return fabs(a - b) < 0.01;
 }
 
+// The buildings' heights for the 3D boxes (bld3d.cpp, ini buildings3d): Protomaps' "height" a double (or a float),
+// OpenMapTiles' "render_height" an int; none - the default; kept for a z14 data tile only, with the switch on
+static void RealValue(Pbw& layer, const void* p, int n)   // a double (field 3) or a float (2)
+{
+    Pbw v = { { 0 }, 0 };
+    Var(v, n == 8 ? (3 << 3 | 1) : (2 << 3 | 5));
+    memcpy(v.b + v.n, p, n);
+    v.n += n;
+    Bytes(layer, 4, v.b, v.n);
+}
+
+static void IntValue(Pbw& layer, unsigned int x)
+{
+    Pbw v = { { 0 }, 0 };
+    Var(v, 4 << 3);
+    Var(v, x);
+    Bytes(layer, 4, v.b, v.n);
+}
+
+static int MakeHeights(unsigned char* out)
+{
+    Pbw tile = { { 0 }, 0 }, pm = { { 0 }, 0 }, omt = { { 0 }, 0 };
+    unsigned int g[16];
+    Str(pm, 1, "buildings");
+    Str(pm, 3, "kind");
+    Str(pm, 3, "height");
+    Value(pm, "building");
+    double d = 24.7, huge = 3e9, tiny = 0.4;
+    float fl = 15.5f;
+    RealValue(pm, &d, 8);
+    RealValue(pm, &fl, 4);
+    RealValue(pm, &huge, 8);
+    RealValue(pm, &tiny, 8);
+    unsigned int tags[5][4] = { { 0, 0, 1, 1 }, { 0, 0, 1, 2 }, { 0, 0 }, { 0, 0, 1, 3 }, { 0, 0, 1, 4 } };
+    for (int i = 0; i < 5; i++)
+        Feature(pm, tags[i], i == 2 ? 2 : 4, 3, g, Box(g, 10 + i * 20, 10, 20 + i * 20, 20));
+    Bytes(tile, 3, pm.b, pm.n);
+    Str(omt, 1, "building");
+    Str(omt, 3, "render_height");
+    IntValue(omt, 12);
+    unsigned int ot[2] = { 0, 0 };
+    Feature(omt, ot, 2, 3, g, Box(g, 10, 100, 20, 110));
+    Bytes(tile, 3, omt.b, omt.n);
+    memcpy(out, tile.b, tile.n);
+    return tile.n;
+}
+
+static void HeightChecks()
+{
+    unsigned char data[2048];
+    int len = MakeHeights(data);
+    MapRequest r = { SRC_OSM, 14, 4000, 4000 }, key = { SRC_OSM, VEC_ZBASE + 14, 4000, 4000 };
+    MapRequest r15 = { SRC_OSM, 15, 9000, 9000 }, key15 = { SRC_OSM, VEC_ZBASE + 15, 9000, 9000 };
+    Image im = { 0 };
+    Check(VTileRender(r, data, len, &im) && BldCount(key) == -1, "heights: none kept with the switch off");
+    ImageFree(&im);
+    g_cfg.buildings3d = 1;
+    MapRequest r2 = { SRC_OSM, 14, 4001, 4000 }, key2 = { SRC_OSM, VEC_ZBASE + 14, 4001, 4000 };
+    Check(VTileRender(r2, data, len, &im), "heights: drawn");
+    ImageFree(&im);
+    Check(BldCount(key2) == 6, "heights: six buildings kept");
+    Check(BldHeight(key2, 0) == 24, "heights: a double (24.7 m: 24)");
+    Check(BldHeight(key2, 1) == 15, "heights: a float (15.5 m: 15)");
+    Check(BldHeight(key2, 2) == kBldDefaultM, "heights: none - the default");
+    Check(BldHeight(key2, 3) == kBldDefaultM, "heights: past an int - as none");
+    Check(BldHeight(key2, 4) == kBldDefaultM, "heights: under a metre - as none");
+    Check(BldHeight(key2, 5) == 12, "heights: OpenMapTiles' render_height");
+    Check(VTileRenderFrom(r15, key15, data, len, &im, false) && BldCount(key15) == -1, "heights: z15 data - not kept");
+    ImageFree(&im);
+    g_cfg.buildings3d = 0;
+}
+
 static void TiltChecks()
 {
     Check(TiltEase(-1, 55, 0) == 55, "tilt ease: the first - the zoom's pitch at once");
@@ -2241,6 +2313,7 @@ int main()
     ResumeChecks();
     NameChecks();
 
+    HeightChecks();   // (last: its tiles parsed would push the others' out)
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }
