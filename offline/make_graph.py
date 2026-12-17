@@ -130,13 +130,18 @@ def oneway_of(tags, rb):
     return -1 if ow == '-1' else 0
 
 
+def access_of(tags):
+    """A node's access tags given (their values)."""
+    return [tags.get(k) for k in kAccessKeys if tags.get(k)]
+
+
 def barrier_of(tags):
     """A node's barrier for cars: None (none, or passed), 'gate' (passed, kGateS more), 'locked' (a gate closed by
     its access tag: kLockedGates gates' worth), 'block' (no way past)."""
     b = tags.get('barrier')
     if not b:
         return None
-    access = [tags.get(k) for k in kAccessKeys if tags.get(k)]
+    access = access_of(tags)
     if any(a in kNoAccess for a in access):
         return 'locked' if b in kGates else 'block'
     if access or b in kPassed:
@@ -389,6 +394,15 @@ def ending_at(p, v):
                       lanes=p.lanes[::-1])
 
 
+def pieces_at(nodes, pieces):
+    """Each node's pieces (their numbers; a ring's twice)."""
+    at = [[] for _ in nodes]
+    for i, p in enumerate(pieces):
+        at[p.a].append(i)
+        at[p.b].append(i)
+    return at
+
+
 def contract(nodes, pieces, tol_m=0):
     """The pieces that only go on joined (the trunk graph, 2026-11-16: a road is split into OSM ways at each bridge,
     lane change, name of a part - 66 % of Estonia's trunk nodes were such joints): a node with two pieces of one road
@@ -396,10 +410,7 @@ def contract(nodes, pieces, tol_m=0):
     pieces become one - the length, the lights and the gates summed, the shape through the node (simplified again
     within tol_m: 745 k points of the first joined graph were mostly the joints'). A ring of such nodes alone stays. The
     nodes left renumbered."""
-    at = [[] for _ in nodes]
-    for i, p in enumerate(pieces):
-        at[p.a].append(i)
-        at[p.b].append(i)
+    at = pieces_at(nodes, pieces)
     road = lambda p: (p.cls, p.name, p.speed, p.limit, p.rb, p.toll, p.oneway != 0)   # noqa: E731
 
     def goes_on(v):
@@ -556,29 +567,45 @@ def turn_rules(nodes, edges, pieces, rules, loc):
     """The restrictions into the graph (edges: each node's list, as directed() makes them): each restricted way in
     (an edge into the via node by a "from" way) goes to a copy of the via node at its place, with the via node's edges
     out but the ones forbidden (no_*: onto the "to" ways; only_*: onto any other). Returns the copies made."""
-    at, into = {}, {}
+    at, into = {}, ways_into(edges)
     for i, p in enumerate(nodes):
         at.setdefault(tuple(p), i)
-    for u, lst in enumerate(edges):
-        for k, e in enumerate(lst):
-            into.setdefault(e[0], []).append((u, k))
     banned = {}   # (u, k) -> (via, the forbidden places in its list)
     for kind, froms, via, tos in rules:
         v = at.get(tuple(loc[via])) if via in loc else None
-        if v is None:
+        forbid = None if v is None else forbidden(kind, tos, edges[v], pieces, v)
+        if forbid is None:
             continue
-        outs = {j for j, e in enumerate(edges[v]) if end_wid(pieces[e[8]], v) in tos}
-        if not outs:
-            continue
-        forbid = outs if kind == 'no' else set(range(len(edges[v]))) - outs
         for u, k in into.get(v, []):
             if end_wid(pieces[edges[u][k][8]], v) in froms:
                 banned.setdefault((u, k), (v, set()))[1].update(forbid)
+    copy_vias(nodes, edges, banned)
+    return len(banned)
+
+
+def ways_into(edges):
+    """Each node's edges in: node -> [(u, k): edges[u][k]]."""
+    into = {}
+    for u, lst in enumerate(edges):
+        for k, e in enumerate(lst):
+            into.setdefault(e[0], []).append((u, k))
+    return into
+
+
+def forbidden(kind, tos, outs_of_v, pieces, v):
+    """The places in the via node's list a rule forbids (None: none of its "to" ways goes out of it)."""
+    outs = {j for j, e in enumerate(outs_of_v) if end_wid(pieces[e[8]], v) in tos}
+    if not outs:
+        return None
+    return outs if kind == 'no' else set(range(len(outs_of_v))) - outs
+
+
+def copy_vias(nodes, edges, banned):
+    """Each banned way in (u, k) onto its own copy of the via node, its edges out but the forbidden ones."""
     for (u, k), (v, forbid) in banned.items():
         nodes.append(nodes[v])
         edges.append([e for j, e in enumerate(edges[v]) if j not in forbid])
         edges[u][k] = (len(nodes) - 1,) + tuple(edges[u][k][1:])
-    return len(banned)
 
 
 def flatten(edges):

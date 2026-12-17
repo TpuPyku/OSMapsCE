@@ -712,6 +712,14 @@ static void LevelChecks()
     Check(TurnCostDs(60, 80, 80, 60) == 0 && TurnCostDs(60, 80, 80, -60) == 20 && TurnCostDs(-60, 80, 80, 60) == 20,
           "turn cost: moves off the axes (16, 90, 90 degrees)", NULL);
     Check(TurnCostDs(0, 100000, 100000, 0) == 20, "turn cost: 100 km moves, no overflow", NULL);
+    // the classes' edges (tangents 0.577, 1.732 x 1000): an edge in the sharper class
+    Check(TurnCostDs(10000, 0, 10000, 5769) == 0 && TurnCostDs(1000, 0, 1000, 577) == 5 &&
+          TurnCostDs(10000, 0, 10000, 17319) == 5 && TurnCostDs(1000, 0, 1000, 1732) == 20 && TurnCostDs(1, 0, 1, 1000) == 20,
+          "turn cost: the edges ahead (30, 60 degrees; nearly 90)", NULL);
+    Check(TurnCostDs(10000, 0, -10000, 17321) == 45 && TurnCostDs(10000, 0, -10000, 17319) == 65 &&
+          TurnCostDs(1000, 0, -1000, 1732) == 65 && TurnCostDs(10000, 0, -10000, 5771) == 65 &&
+          TurnCostDs(10000, 0, -10000, 5769) == 200 && TurnCostDs(1000, 0, -1000, 577) == 200,
+          "turn cost: the edges back (120, 150 degrees)", NULL);
     // off a road that goes on (the user 2026-11-14: Щёлковское шоссе -> its дублёр and back for a light less): 6 s
     Check(LeaveCostDs(5, 9, true) == 60, "leave: off a named road that goes on, onto another - 6 s", NULL);
     Check(LeaveCostDs(5, 0, true) == 60, "leave: off it onto an unnamed one (a link) - 6 s", NULL);
@@ -1607,6 +1615,13 @@ static void MagnetChecks()   // the magnet with no route, on tiny's main street 
           "west", NULL);
     Check(Snapped(53000090, 50001000, 120, 30, 60, 53000000, 50001000, 90), "magnet: 30 degrees off the road - its way",
           NULL);
+    Check(Snapped(53000090, 50001000, 179.5, 30, 90, 53000000, 50001000, 90) &&
+          Snapped(53000090, 50001000, 180.5, 30, 90, 53000000, 50001000, 270) &&
+          Snapped(53000090, 50001000, 0.5, 30, 90, 53000000, 50001000, 90) &&
+          Snapped(53000090, 50001000, 359.5, 30, 90, 53000000, 50001000, 270) &&
+          Snapped(53000090, 50001000, 180, 30, 90, 53000000, 50001000, 90) &&
+          Snapped(53000090, 50001000, 0, 30, 90, 53000000, 50001000, 90),
+          "magnet: across it (90 degrees' slack) - the road's way within 90 degrees of the course", NULL);
     int la = 53000090, lo = 50001000;
     double c = 0;
     Check(OfflineSnapFix(&la, &lo, &c, 30, 60) == 0 && la == 53000090 && lo == 50001000 && c == 0,

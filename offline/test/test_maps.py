@@ -531,8 +531,8 @@ class Maps(unittest.TestCase):
             f.write('date=d1\n')
         patch = unittest.mock.patch.object
         with patch(maps_app, 'load_catalog', lambda: cat), patch(maps_app, 'load_outlines', lambda: None), \
-                patch(maps_app, 'removable_drives', lambda: [drive]):
-            app = maps_app.App(tkinter, tkinter.ttk)
+                patch(maps_app, 'removable_drives', lambda: [drive]), patch(maps_app.threading, 'Thread'):
+            app = maps_app.App(tkinter, tkinter.ttk)   # (no catalog thread: its late news undid the test's catalog)
         try:
             app.root.geometry('+-3000+-3000')   # (shown - its rows laid out - but off the screen)
             app.on_catalog(cat)
@@ -1061,8 +1061,8 @@ class Maps(unittest.TestCase):
         os.makedirs(drive)
         patch = unittest.mock.patch.object
         with patch(maps_app, 'load_catalog', lambda: cat), patch(maps_app, 'load_outlines', lambda: shapes), \
-                patch(maps_app, 'removable_drives', lambda: [drive]):
-            app = maps_app.App(tkinter, tkinter.ttk)
+                patch(maps_app, 'removable_drives', lambda: [drive]), patch(maps_app.threading, 'Thread'):
+            app = maps_app.App(tkinter, tkinter.ttk)   # (no catalog thread: its late news undid the test's catalog)
         try:
             app.root.geometry('+-3000+-3000')
             app.on_catalog(cat)
@@ -1192,8 +1192,8 @@ class English(unittest.TestCase):
         started = []
         patch = unittest.mock.patch.object
         with patch(maps_app, 'load_catalog', lambda: cat), patch(maps_app, 'load_outlines', lambda: {}), \
-                patch(maps_app, 'removable_drives', lambda: [tmp]):
-            app = maps_app.App(tkinter, tkinter.ttk)
+                patch(maps_app, 'removable_drives', lambda: [tmp]), patch(maps_app.threading, 'Thread'):
+            app = maps_app.App(tkinter, tkinter.ttk)   # (no catalog thread: its late news undid the test's catalog)
         try:
             app.root.geometry('+-3000+-3000')
             with patch(maps_app, 'LANG_FILE', pref), patch(maps_app.subprocess, 'Popen', started.append):
