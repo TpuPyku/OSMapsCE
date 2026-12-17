@@ -64,12 +64,15 @@ static void Keep(const MapRequest& k, const Box* b, int n)
     BldEnd();
 }
 
+static int s_style;   // (BldFrame's: solid unless a check sets it)
+
 static int Draw(const MapRequest& k, int z, bool night)
 {
     for (int i = 0; i < W * H; i++)
         s_px[i] = kBg;
     double tile = 256.0 * (1 << (z - 14));
-    BldFrame f = { s_px, W, W, H, k.x * tile + tile / 2, k.y * tile + tile / 2, 0, kMpp * 4 / (1 << (z - 14)), z, night };
+    BldFrame f = { s_px, W, W, H, k.x * tile + tile / 2, k.y * tile + tile / 2, 0, kMpp * 4 / (1 << (z - 14)), z, night,
+                   s_style };
     return Bld3dDraw(s_t, f);
 }
 
@@ -256,7 +259,7 @@ static void TestTurned()   // heading east (90 degrees): a box east of the view 
     for (int i = 0; i < W * H; i++)
         s_px[i] = kBg;
     double tile = 1024;
-    BldFrame f = { s_px, W, W, H, k.x * tile + tile / 2, k.y * tile + tile / 2, 90, kMpp, 16, false };
+    BldFrame f = { s_px, W, W, H, k.x * tile + tile / 2, k.y * tile + tile / 2, 90, kMpp, 16, false, 0 };
     Check(Bld3dDraw(s_t, f) == 1, "turned: drawn");
     double x, gy, ry;
     At(0, 280, 0, &x, &gy);
@@ -286,13 +289,47 @@ static void TestTall()   // a steep view (75 degrees: the camera low), 250 m at 
     TiltMake(&s_t, kCar, kCar, 1150, 75);
     for (int i = 0; i < W * H; i++)
         s_px[i] = kBg;
-    BldFrame f = { s_px, W, W, H, k.x * 1024.0 + 512, k.y * 1024.0 + 512, 0, kMpp / 2, 16, false };
+    BldFrame f = { s_px, W, W, H, k.x * 1024.0 + 512, k.y * 1024.0 + 512, 0, kMpp / 2, 16, false, 0 };
     Bld3dDraw(s_t, f);
     double x, ly;
     At(0, 280, s_t.rc * 0.75, &x, &ly);
     Check(ly > 10 && Px(x, ly - 3) == Roof(false) && Px(x, ly + 3) != kBg && Px(x, ly + 3) != Roof(false),
           "tall: the roof at 3/4 of rc, the wall under it");
     s_t = t0;
+}
+
+static unsigned short Half(unsigned short a, unsigned short b)
+{
+    return (unsigned short)(((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1));
+}
+
+static void TestStyles()   // the user 2026-12-17: the cross streets hidden behind the buildings - see-through, low
+{
+    MapRequest k = Key(14);
+    Box b = { 0, 300, 40, 40, 20 };
+    Keep(k, &b, 1);
+    double x, gy, ry, ly;
+    At(0, 280, 0, &x, &gy);
+    At(0, 280, 20, &x, &ry);
+    s_style = kBldSeeThrough;
+    Check(Draw(k, 16, false) == 1, "see-through: drawn");
+    Check(Px(x, ry - 3) == Half(Roof(false), kBg), "see-through: the roof half over the map");
+    Check(Px(x, (gy + ry) / 2) == Half(kLit, kBg), "see-through: the wall half over the map");
+    Check(Px(x, gy + 3) == kBg, "see-through: nothing under it");
+    s_style = kBldLow;   // half as high, kBldLowM at most
+    Draw(k, 16, false);
+    At(0, 280, 10, &x, &ly);
+    Check(Px(x, ly - 3) == Roof(false) && Px(x, ly + 3) == kLit, "low: 20 m drawn 10");
+    Box t = { 0, 300, 40, 40, 200 };
+    MapRequest k2 = Key(15);
+    Keep(k2, &t, 1);
+    Draw(k2, 16, false);
+    At(0, 280, kBldLowM, &x, &ly);
+    Check(Px(x, ly - 3) == Roof(false) && Px(x, ly + 3) == kLit, "low: 200 m drawn kBldLowM");
+    s_style = kBldSeeThrough | kBldLow;
+    Draw(k2, 16, false);
+    Check(Px(x, ly - 3) == Half(Roof(false), kBg), "both: low and see-through");
+    s_style = 0;
 }
 
 static void TestEvict()   // the least recently used tile goes
@@ -326,6 +363,7 @@ int main()
     TestTurned();
     TestWide();
     TestTall();
+    TestStyles();
     TestEvict();
     printf("bld3d: %d checks, %d failed\n", s_checks, s_failed);
     return s_failed;

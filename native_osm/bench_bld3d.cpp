@@ -34,6 +34,14 @@ static void Say(const char* fmt, int a, int b, int c, int d)
     fputs(line, s_out);
 }
 
+static __int64 Us()   // (the tick count's 15 ms steps too coarse here)
+{
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return c.QuadPart * 1000000 / f.QuadPart;
+}
+
 static RingView View(const unsigned short* bits, int px, double cx, double cy, double half)
 {
     int i0 = (int)floor((cx - half) / TILE), j0 = (int)floor((cy - half) / TILE);
@@ -69,10 +77,10 @@ static int Load(const wchar_t* path, int* cx, int* cy)   // the tiles kept; the 
     return kept;
 }
 
-static void Frames(int z, int pitch, int cx, int cy, bool boxes)
+static void Frames(int z, int pitch, int cx, int cy, bool boxes, int style)
 {
     int frames = 200, drawn = 0;
-    DWORD warp = 0, bld = 0;
+    __int64 warp = 0, bld = 0;
     double tile = 256.0 * (1 << (z - 14));
     for (int f = 0; f < frames; f++) {
         double angle = f * 13.0, vx = (cx + 0.5) * tile + f * 7.25, vy = (cy + 0.5) * tile - f * 5.5;
@@ -81,17 +89,19 @@ static void Frames(int z, int pitch, int cx, int cy, bool boxes)
                               View(s_far, kFar, vx + 600 * sin(a), vy - 600 * cos(a), 639) };
         Tilt t;
         TiltMake(&t, H * 0.25, H * 0.25, 1150, pitch);
-        DWORD t0 = GetTickCount();
+        __int64 t0 = Us();
         TiltWarp(rings, 2, t, W, H, vx, vy, angle, false, s_dst + (H - 1) * W, -W);
-        DWORD t1 = GetTickCount();
-        BldFrame bf = { s_dst + (H - 1) * W, -W, W, H, vx, vy, angle, 156543.034 * 0.6 / (1 << z), z, false };
+        __int64 t1 = Us();
+        BldFrame bf = { s_dst + (H - 1) * W, -W, W, H, vx, vy, angle, 156543.034 * 0.6 / (1 << z), z, false,
+                        style };
         if (boxes)
             drawn += Bld3dDraw(t, bf);
         warp += t1 - t0;
-        bld += GetTickCount() - t1;
+        bld += Us() - t1;
     }
-    Say("z%d pitch %d: the frame %d us, the boxes %d us", z, pitch, (int)(warp * 1000 / frames),
-        (int)(bld * 1000 / frames));
+    Say("z%d pitch %d style %d:%c", z, pitch, style, ' ');
+    Say(" the frame %d us, the boxes %d us%c%c", (int)(warp / frames),
+        (int)(bld / frames), ' ', ' ');
     Say(" (%d buildings a frame)%c%c%c\r\n", drawn / frames, ' ', ' ', ' ');
 }
 
@@ -119,10 +129,11 @@ int main()
     DWORD t0 = GetTickCount();
     int kept = Load(path, &cx, &cy);
     Say("tiles parsed and kept: %d (%d ms)%c%c\r\n", kept, (int)(GetTickCount() - t0), ' ', ' ');
-    Frames(16, 55, cx, cy, false);
-    Frames(16, 55, cx, cy, true);
-    Frames(17, 65, cx, cy, false);
-    Frames(17, 65, cx, cy, true);
+    for (int z = 16; z <= 18; z++) {   // (the styles: solid, see-through, low, both)
+        Frames(z, 45 + (z - 15) * 10, cx, cy, false, 0);
+        for (int style = 0; style < 4; style++)
+            Frames(z, 45 + (z - 15) * 10, cx, cy, true, style);
+    }
     fclose(s_out);
     return 0;
 }

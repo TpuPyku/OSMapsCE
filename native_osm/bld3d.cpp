@@ -196,6 +196,7 @@ struct Proj {
     int w, h, stride;
     unsigned short* top;
     bool night;
+    int style;                         // kBldSeeThrough, kBldLow
 };
 // A data tile's units to the turned flat map (offsets from the view's centre, 1/16 px): (b + u * u. + v * v.) >> 16
 struct SetXf { __int64 bx, by; int ux, uy, vx, vy; };
@@ -244,6 +245,7 @@ static void MakeProj(const Tilt& t, const BldFrame& f, Proj& p)
     p.top = f.top;
     p.stride = f.stride;
     p.night = f.night;
+    p.style = f.style;
     p.f16 = (int)(t.f * 16);
     p.cf16 = (int)(t.cf * 16);
     p.rc16 = (int)(t.rc * 16);
@@ -335,8 +337,12 @@ static void FillColumn(const Proj& p, int c, int y0, int y1, unsigned short colo
     r0 = r0 < 0 ? 0 : r0;
     r1 = r1 > p.h ? p.h : r1;
     unsigned short* d = p.top + r0 * p.stride + c;
-    for (int r = r0; r < r1; r++, d += p.stride)
-        *d = color;
+    if (p.style & kBldSeeThrough)
+        for (int r = r0; r < r1; r++, d += p.stride)
+            *d = Half565(*d, color);
+    else
+        for (int r = r0; r < r1; r++, d += p.stride)
+            *d = color;
 }
 
 // A wall from the screen points l to r (l left), its top the roofs' line, its bottom the ground's: by columns
@@ -433,7 +439,7 @@ static void Roof(const Proj& p, const BldSet& s, const Bld& b, unsigned short co
         for (int i = 0; i < n; i++)
             if (r >= s_span[i].r0 && r < s_span[i].r1)
                 SpanInsert(s_xs, nx, kXs, (int)(s_span[i].x + s_span[i].dx * (r - s_span[i].r0)));
-        SpanFill(p.top + r * p.stride, s_xs, nx, p.w, color);
+        SpanFill(p.top + r * p.stride, s_xs, nx, p.w, color, (p.style & kBldSeeThrough) != 0);
     }
 }
 
@@ -446,7 +452,8 @@ static unsigned short Face(const Proj& p, int face, int row)   // a face's colou
 
 static int ProjectAll(const Proj& p, const BldSet& s, const SetXf& x, const Bld& b)   // the points into s_pt
 {
-    int h16 = (int)(((__int64)b.hm * p.hk) >> 16), n = 0;
+    int hm = p.style & kBldLow ? (b.hm / 2 < kBldLowM ? b.hm / 2 : kBldLowM) : b.hm;
+    int h16 = (int)(((__int64)hm * p.hk) >> 16), n = 0;
     h16 = h16 > p.maxH16 ? p.maxH16 : h16;
     for (int ri = 0; ri < b.nrings; ri++) {
         int p0 = s.rings[(b.ring0 + ri) * 2], pn = s.rings[(b.ring0 + ri) * 2 + 1];

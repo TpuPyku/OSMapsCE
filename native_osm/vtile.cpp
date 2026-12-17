@@ -897,7 +897,7 @@ static void FillEdges(unsigned short* bits, int ne, unsigned short color)
     s_nact = 0;
     for (int r = s_edges[0].r0; r < rmax; r++) {
         next = Activate(next, ne, r);
-        SpanFill(bits + (TILE - 1 - r) * TILE, s_xs, Crossings(r), TILE, color);   // bottom-up rows, 512 bytes each
+        SpanFill(bits + (TILE - 1 - r) * TILE, s_xs, Crossings(r), TILE, color, false);   // bottom-up rows, 512 bytes each
     }
 }
 

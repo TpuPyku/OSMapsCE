@@ -14,14 +14,23 @@ void SpanInsert(int* xs, int& nx, int cap, int x)   // insertion: few crossings 
     xs[j] = x;
 }
 
-void SpanFill(unsigned short* row, const int* xs, int nx, int w, unsigned short color)
+unsigned short Half565(unsigned short a, unsigned short b)   // half and half (each channel's low bit dropped)
+{
+    return (unsigned short)(((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1));
+}
+
+void SpanFill(unsigned short* row, const int* xs, int nx, int w, unsigned short color, bool half)
 {
     for (int i = 0; i + 1 < nx; i += 2) {
         int a = (xs[i] + 0x7FFF) >> 16, b = (xs[i + 1] + 0x7FFF) >> 16;   // the pixels whose centres are in [a, b)
         a = a < 0 ? 0 : a;
         b = b > w ? w : b;
-        for (int x = a; x < b; x++)
-            row[x] = color;
+        if (half)   // (the test out of the pixels' loop: vtile.cpp's tiles fill this way)
+            for (int x = a; x < b; x++)
+                row[x] = Half565(row[x], color);
+        else
+            for (int x = a; x < b; x++)
+                row[x] = color;
     }
 }
 

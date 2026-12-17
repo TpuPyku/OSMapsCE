@@ -52,7 +52,7 @@ struct Config {
     int     detail;         // the vector map's detail: 0 auto, 1 full, 2 medium, 3 fast (VTileSetDetail(detail - 1))
     int     log;            // the log kept (OSMapsCE_<boot>.log; the user 2026-10-29: off by default)
     int     tilt;           // the third person's view (its button: heading-up from z15; tilt.cpp, ring.cpp)
-    int     buildings3d;    // ... the buildings as boxes in it from z16 (bld3d.cpp; the trial 2026-12-17: on by default)
+    int     buildings3d;    // ... the buildings as boxes in it from z16 (bld3d.cpp; the trial 2026-12-17): kBldSeeThrough | kBldLow, 4 solid, 0 none
     int     trafficTtlMin;  // traffic image is considered fresh this long
     int     yandexLimit;    // requests per day per traffic provider
     int     twogisLimit;
@@ -409,6 +409,9 @@ bool TiltClip(const Tilt& t, double* x0, double* y0, double* x1, double* y1);   
 // bld3d.cpp: the buildings as boxes in the third person's view (the trial 2026-12-17, ini buildings3d): a z14 data
 // tile's buildings kept as vtile.cpp parses it (its lock held), drawn into the tilted frame from z16
 enum { kBldMinZ = 16, kBldDefaultM = 6, kBldDraw = 1200 };   // kBldDraw: the nearest drawn a frame at most
+// The styles (the user 2026-12-17: the cross streets hidden behind the buildings): the faces half over the map; half as
+// high, kBldLowM at most. ini buildings3d: 1 see-through, 2 low, 3 both, 4 solid (0 none)
+enum { kBldSeeThrough = 1, kBldLow = 2, kBldLowM = 8 };
 void BldInit();
 int  BldHeightM(int tagged);   // a building's height, m: the tagged one (0: none - the default), 3..250
 bool BldBegin(const MapRequest& key);   // a data tile's buildings to be kept; false: kept already
@@ -419,14 +422,15 @@ int  BldCount(const MapRequest& key);   // the buildings kept of a data tile (-1
 int  BldHeight(const MapRequest& key, int i);   // ... the i-th one's height, m (-1: none)
 // The frame drawn into: its top row (stride in pixels: a DIB's negative), the view (vx, vy world px of zoom z, the
 // angle as TiltWarp's), metres a px there
-struct BldFrame { unsigned short* top; int stride, w, h; double vx, vy, angle, mpp; int z; bool night; };
+struct BldFrame { unsigned short* top; int stride, w, h; double vx, vy, angle, mpp; int z; bool night; int style; };
 int  Bld3dDraw(const Tilt& t, const BldFrame& f);   // the buildings drawn
 
 // spans.cpp: the scanline fillers' shared pieces (vtile.cpp, bld3d.cpp): a row's crossings (px, 16.16) kept sorted in
 // xs (cap at most), the row filled even-odd between them (w px wide); qsort's order of structs by their first int; a
 // log's frame times: true every kFrameTimesN frames (their sums then in t: ms, the longest, a, b)
 void SpanInsert(int* xs, int& nx, int cap, int x);
-void SpanFill(unsigned short* row, const int* xs, int nx, int w, unsigned short color);
+void SpanFill(unsigned short* row, const int* xs, int nx, int w, unsigned short color, bool half);   // half: Half565
+unsigned short Half565(unsigned short a, unsigned short b);
 int  CmpFirstInt(const void* a, const void* b);
 enum { kFrameTimesN = 30 };
 struct FrameTimes { DWORD ms, max; int frames, a, b; };

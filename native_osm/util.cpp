@@ -109,7 +109,7 @@ void ConfigDefaults()
     g_cfg.layerCams = 1;
     g_cfg.voice = 1;
     g_cfg.voiceVol = 3;
-    g_cfg.buildings3d = 1;   // (the trial 2026-12-17: on, to see it)
+    g_cfg.buildings3d = kBldSeeThrough | kBldLow;   // (the trial 2026-12-17: on; the user: the streets seen through)
     g_cfg.trafficSrc = TRF_YANDEX;
     g_cfg.follow = 1;
     g_cfg.trafficTtlMin = 10;
@@ -252,7 +252,7 @@ static void ConfigSet(const char* key, const char* val)
     else if (!strcmp(key, "detail"))       g_cfg.detail = Clamp(atoi(val), 0, 3);
     else if (!strcmp(key, "log"))          g_cfg.log = atoi(val) != 0;
     else if (!strcmp(key, "tilt"))         g_cfg.tilt = atoi(val) != 0;
-    else if (!strcmp(key, "buildings3d"))  g_cfg.buildings3d = atoi(val) != 0;
+    else if (!strcmp(key, "buildings3d"))  g_cfg.buildings3d = atoi(val);
     else if (!strcmp(key, "map_x"))        g_cfg.mapX = atoi(val);
     else if (!strcmp(key, "map_y"))        g_cfg.mapY = atoi(val);
     else if (!strcmp(key, "map_w"))        g_cfg.mapW = Clamp(atoi(val), 100, 650);
@@ -346,7 +346,7 @@ void ConfigSave()
         "detail=%d\r\n"
         "; the third person's view (the 3D button: heading-up from z15): 1 on\r\n"
         "tilt=%d\r\n"
-        "; ... the buildings as boxes in it from z16 (a trial): 1 on\r\n"
+        "; ... the buildings as boxes in it from z16 (a trial): 1 see-through, 2 low, 3 both, 4 solid, 0 none\r\n"
         "buildings3d=%d\r\n"
         "; minutes a traffic overlay stays fresh (auto refresh period)\r\n"
         "traffic_ttl=%d\r\n"

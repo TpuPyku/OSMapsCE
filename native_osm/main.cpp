@@ -2584,7 +2584,8 @@ static void BuildingsFrame(const Tilt& t, double vx, double vy, double angle)
     double lon, lat;
     WorldToGeo(vx, vy, g_cfg.z, &lon, &lat);
     BldFrame f = { s_rotatedBits + (H - 1) * stride, -stride, W, H, vx, vy, angle,
-                   156543.034 * cos(lat * M_PI / 180) / (1 << g_cfg.z), g_cfg.z, g_cfg.night != 0 };
+                   156543.034 * cos(lat * M_PI / 180) / (1 << g_cfg.z), g_cfg.z, g_cfg.night != 0,
+                   g_cfg.buildings3d & (kBldSeeThrough | kBldLow) };   // (4: solid)
     Bld3dDraw(t, f);
 }
 
