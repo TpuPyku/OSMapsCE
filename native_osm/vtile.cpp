@@ -1267,15 +1267,29 @@ void VTileInit()   // before the download thread starts
     BldInit();
 }
 
+static void FreeAllParsed()   // (their lock held)
+{
+    for (int i = 0; i < kParsed; i++)
+        FreeParsed(s_parsed[i]);
+}
+
 void VTileNameLang(const char* code)
 {
     EnterCriticalSection(&s_cs);
     s_nameRu = !*code || !strcmp(code, "ru");
     _snprintf(s_nameKey, sizeof(s_nameKey), "name:%.10s", s_nameRu ? "ru" : code);
-    for (int i = 0; i < kParsed; i++)   // (named in the language before)
-        FreeParsed(s_parsed[i]);
+    FreeAllParsed();   // (named in the language before)
     for (int i = 0; i < kLabelSets; i++)
         ClearSet(&s_labels[i]);
+    LeaveCriticalSection(&s_cs);
+}
+
+// The 3D buildings switched in the settings: a tile parsed with them off has none kept - all parsed again
+void VTileBuildings(int style)
+{
+    EnterCriticalSection(&s_cs);
+    g_cfg.buildings3d = style;
+    FreeAllParsed();
     LeaveCriticalSection(&s_cs);
 }
 

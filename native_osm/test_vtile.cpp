@@ -903,6 +903,15 @@ static int MakeHeights(unsigned char* out)
     return tile.n;
 }
 
+static int KeptOf(int x, const unsigned char* data, int len)   // a z14 tile drawn: its buildings kept (-2: not drawn)
+{
+    MapRequest r = { SRC_OSM, 14, x, 4000 }, key = { SRC_OSM, VEC_ZBASE + 14, x, 4000 };
+    Image im = { 0 };
+    bool ok = VTileRender(r, data, len, &im);
+    ImageFree(&im);
+    return ok ? BldCount(key) : -2;
+}
+
 static void HeightChecks()
 {
     unsigned char data[2048];
@@ -912,6 +921,13 @@ static void HeightChecks()
     Image im = { 0 };
     Check(VTileRender(r, data, len, &im) && BldCount(key) == -1, "heights: none kept with the switch off");
     ImageFree(&im);
+    VTileBuildings(0);   // (the settings' switch: the tiles parsed with it off - all of them parsed again)
+    for (int i = 0; i < 3; i++)
+        Check(g_cfg.buildings3d == 0 && KeptOf(4010 + i, data, len) == -1, "heights: switched off - none");
+    VTileBuildings(3);
+    for (int i = 0; i < 3; i++)
+        Check(g_cfg.buildings3d == 3 && KeptOf(4010 + i, data, len) == 6, "heights: switched on - kept");
+    VTileBuildings(0);
     g_cfg.buildings3d = 1;
     MapRequest r2 = { SRC_OSM, 14, 4001, 4000 }, key2 = { SRC_OSM, VEC_ZBASE + 14, 4001, 4000 };
     Check(VTileRender(r2, data, len, &im), "heights: drawn");

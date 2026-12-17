@@ -373,6 +373,7 @@ void       VTileInit();     // before the download thread starts
 // then the local name; Russian: no name:ru - the local name in Russian letters (translit.h RuName). The tiles
 // parsed and their labels dropped: the base map to be drawn again.
 void       VTileNameLang(const char* code);
+void       VTileBuildings(int style);   // the settings' 3D buildings (ini buildings3d; 0 none): the parsed tiles again
 MapRequest VTileData(const MapRequest& r);   // the data tile (VEC_ZBASE + z) a shown tile is drawn from
 MapRequest VTileDataAt(const MapRequest& r, int maxz);   // ... with data tiles up to zoom maxz (a pack: VEC_PACKZ)
 bool       VTileRender(const MapRequest& r, const unsigned char* data, int len, Image* out);   // data NULL: parsed already
