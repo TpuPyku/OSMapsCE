@@ -363,6 +363,12 @@ static int NumberValue(Pb v)   // a number (VarintNumber, FixedNumber), a string
     return n;
 }
 
+int VTileNumber(const unsigned char* p, int n)
+{
+    Pb v = { p, p + n };
+    return NumberValue(v);
+}
+
 static bool IsKey(const Pb& key, int tag)
 {
     const char* const* k = kTagKeys[tag];

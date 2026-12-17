@@ -373,6 +373,7 @@ void       VTileInit();     // before the download thread starts
 // then the local name; Russian: no name:ru - the local name in Russian letters (translit.h RuName). The tiles
 // parsed and their labels dropped: the base map to be drawn again.
 void       VTileNameLang(const char* code);
+int        VTileNumber(const unsigned char* p, int n);   // a tag's value message as a number (the heights'; the tests')
 void       VTileBuildings(int style);   // the settings' 3D buildings (ini buildings3d; 0 none): the parsed tiles again
 MapRequest VTileData(const MapRequest& r);   // the data tile (VEC_ZBASE + z) a shown tile is drawn from
 MapRequest VTileDataAt(const MapRequest& r, int maxz);   // ... with data tiles up to zoom maxz (a pack: VEC_PACKZ)
@@ -414,6 +415,7 @@ double TiltEase(double shown, double target, DWORD ms);
 int MarkAt(const POINT* pts, const bool* on, int n, int x, int y, int r);
 bool MarkSeen(double x, double y, int w, int h, int r);   // a sign r px round (x, y) on a w x h screen
 bool TiltPoint(const Tilt& t, double fx, double fy, double* sx, double* sy);   // false: in the fog
+double TiltAhead(const Tilt& t, double sy);   // the depth ahead of the car on a screen row (the sky: the fog's)
 void TiltProject(const Tilt& t, double fx, double fy, double* sx, double* sy);   // the same, no fog
 bool TiltRow(const Tilt& t, double sy, double* fy, double* k, double* fade);   // a screen row: the flat row fy, its
                                 // x = sx * k, the fog over it 0..1; false: all fog
@@ -434,6 +436,7 @@ void BldRing(const short* xy, int n, int heightM);   // its next ring (tile unit
 void BldEnd();
 int  BldCount(const MapRequest& key);   // the buildings kept of a data tile (-1: none)
 int  BldHeight(const MapRequest& key, int i);   // ... the i-th one's height, m (-1: none)
+bool BldBox(const MapRequest& key, int i, short box[4]);   // ... its box: x0, y0, x1, y1 (tile units)
 // The frame drawn into: its top row (stride in pixels: a DIB's negative), the view (vx, vy world px of zoom z, the
 // angle as TiltWarp's), metres a px there
 struct BldFrame { unsigned short* top; int stride, w, h; double vx, vy, angle, mpp; int z; bool night; int style; };

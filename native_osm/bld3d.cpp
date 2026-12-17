@@ -168,22 +168,38 @@ void BldEnd()
     memset(&s_new, 0, sizeof(s_new));
 }
 
-int BldCount(const MapRequest& key)
+static int KeptNumber(const MapRequest& key, int i)   // the buildings kept (i < 0), the i-th one's height; -1: none
 {
     EnterCriticalSection(&s_cs);
     BldSet* k = Kept(key);
-    int n = k ? k->nb : -1;
+    int n = !k ? -1 : i < 0 ? k->nb : i < k->nb ? k->b[i].hm : -1;
     LeaveCriticalSection(&s_cs);
     return n;
 }
 
+int BldCount(const MapRequest& key)
+{
+    return KeptNumber(key, -1);
+}
+
 int BldHeight(const MapRequest& key, int i)
+{
+    return i < 0 ? -1 : KeptNumber(key, i);
+}
+
+bool BldBox(const MapRequest& key, int i, short box[4])
 {
     EnterCriticalSection(&s_cs);
     BldSet* k = Kept(key);
-    int h = k && i >= 0 && i < k->nb ? k->b[i].hm : -1;
+    const Bld* b = k && i >= 0 && i < k->nb ? &k->b[i] : NULL;
+    if (b) {
+        box[0] = b->x0;
+        box[1] = b->y0;
+        box[2] = b->x1;
+        box[3] = b->y1;
+    }
     LeaveCriticalSection(&s_cs);
-    return h;
+    return b != NULL;
 }
 
 // ---------------------------------------------------------------- the frame
@@ -232,12 +248,6 @@ static void FogRows(const Tilt& t, Proj& p)
     }
 }
 
-static double AheadAt(const Tilt& t, double sy)   // the depth ahead of the car on a screen row (the sky: the fog's)
-{
-    double fy, k, fade;
-    return TiltRow(t, sy, &fy, &k, &fade) ? t.cf - fy : t.fog;
-}
-
 static void MakeProj(const Tilt& t, const BldFrame& f, Proj& p)
 {
     p.w = f.w;
@@ -254,8 +264,8 @@ static void MakeProj(const Tilt& t, const BldFrame& f, Proj& p)
     p.unit = 1 << (f.z - VEC_MAXZ);
     p.hk = (int)(16 / f.mpp * 65536);
     p.maxH16 = p.rc16 * 3 / 4;
-    p.vmin16 = (int)((AheadAt(t, f.h / 2.0) - kBehindPx) * 16);
-    double top = AheadAt(t, -f.h / 2.0);
+    p.vmin16 = (int)((TiltAhead(t, f.h / 2.0) - kBehindPx) * 16);
+    double top = TiltAhead(t, -f.h / 2.0);
     p.vmax16 = (int)((top < t.fog ? top : t.fog) * 16);
     FogRows(t, p);
 }
