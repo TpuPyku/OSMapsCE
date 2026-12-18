@@ -2277,6 +2277,23 @@ int main()
         VTileNoteMs(66, 12);
     VTileSetDetail(-1);
     Check(VTileDetail() == 1, "auto: medium's times as full's (x4/3: 88 ms - medium)");
+    VTileAutoReset();   // (the user 2026-12-18: auto went medium - one tile waiting 1 s had made the average 125 ms)
+    VTileSetDetail(-1);
+    for (int i = 0; i < 12; i++)
+        VTileNoteMs(i == 3 ? 1100 : 40, 12);
+    Check(VTileDetail() == 0, "auto: by the middle time - one slow tile does not decide");
+    VTileAutoReset();
+    VTileSetDetail(0);
+    for (int i = 0; i < 12; i++)
+        VTileNoteMs(i < 7 ? 90 : 10, 12);
+    VTileSetDetail(-1);
+    Check(VTileDetail() == 1, "auto: most tiles slow - medium");
+    VTileAutoReset();
+    VTileSetDetail(0);
+    for (int i = 0; i < 12; i++)
+        VTileNoteMs(i % 2 ? 10 : 300, 12);
+    VTileSetDetail(-1);
+    Check(VTileDetail() == 1, "auto: half fast, half slow - their middle (155 ms: medium)");
     VTileSetDetail(0);
 
     // the town's names: the view's centre on the tile's centre

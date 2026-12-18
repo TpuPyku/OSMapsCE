@@ -49,12 +49,13 @@ enum { kFloors = 4 };   // bridges' floors over the ground (OpenMapTiles' layer:
 // no casings, no bridges' shadows, buildings and service roads from z16, paths from z17; fast - water, rails and the
 // streets from the tertiary up (the minor ones from z15), no buildings, no areas but water, no service roads and
 // paths, no signs and house numbers. Auto: medium till kAutoTiles of z10+ are drawn (the small zooms' all but empty),
-// then by their average time as full's (medium's x4/3, fast's x2: Shturmann's log 2026-10-30), once a run - a switch
-// to auto and back keeps it.
+// then by their middle time as full's (medium's x4/3, fast's x2: Shturmann's log 2026-10-30), once a run - a switch
+// to auto and back keeps it. The middle one, the drawing alone (the user 2026-12-18: auto went medium - one tile of 12
+// waiting 1 s for the data's parsing, the lock, had made the average past 80 ms; the unit's tiles: 10..35 ms).
 enum { kAutoTiles = 12, kAutoMinZ = 10 };
 static int   s_detail;      // -1 auto, else the level
 static int   s_autoLevel = 1;
-static DWORD s_msSum;
+static DWORD s_ms[kAutoTiles];   // the tiles timed, as full's
 static int   s_msN;
 
 int VTileDetailFor(DWORD avgMs)
@@ -70,7 +71,6 @@ void VTileSetDetail(int d)
 void VTileAutoReset()
 {
     s_autoLevel = 1;
-    s_msSum = 0;
     s_msN = 0;
 }
 
@@ -79,9 +79,11 @@ void VTileNoteMs(DWORD ms, int z)
     static const int kAsFull[3] = { 3, 4, 6 };   // thirds
     if (s_msN >= kAutoTiles || z < kAutoMinZ)
         return;
-    s_msSum += ms * kAsFull[VTileDetail()] / 3;
-    if (++s_msN == kAutoTiles)
-        s_autoLevel = VTileDetailFor(s_msSum / kAutoTiles);
+    s_ms[s_msN] = ms * kAsFull[VTileDetail()] / 3;
+    if (++s_msN < kAutoTiles)
+        return;
+    qsort(s_ms, kAutoTiles, sizeof(DWORD), CmpFirstInt);   // (a tile's ms: far under 2^31)
+    s_autoLevel = VTileDetailFor((s_ms[kAutoTiles / 2 - 1] + s_ms[kAutoTiles / 2]) / 2);
 }
 
 static int s_drawLevel;   // the level of the tile being drawn (under s_cs): the detail, a draft's fast
@@ -1187,6 +1189,7 @@ bool VTileRenderFrom(const MapRequest& r, const MapRequest& key, const unsigned 
     s_drawLevel = draft ? 2 : VTileDetail();
     bool ok = false;
     VTile* t = Parsed(key, data, len);
+    DWORD t1 = GetTickCount();   // (auto: the drawing alone timed)
     unsigned short* bits = t ? ImageCreate(TILE, TILE, out) : NULL;
     if (bits) {
         Xf xf;
@@ -1200,9 +1203,10 @@ bool VTileRenderFrom(const MapRequest& r, const MapRequest& key, const unsigned 
         DeleteDC(dc);
         ok = true;
     }
+    DWORD drawn = GetTickCount() - t1;
     LeaveCriticalSection(&s_cs);
     if (ok && !draft)
-        VTileNoteMs(GetTickCount() - t0, r.z);
+        VTileNoteMs(drawn, r.z);
     if (ok)
         Log("vtile: %d/%d/%d from %d/%d/%d%s: %lu ms", r.z, r.x, r.y, key.z - VEC_ZBASE, key.x, key.y,
             draft ? " (draft)" : "", GetTickCount() - t0);
