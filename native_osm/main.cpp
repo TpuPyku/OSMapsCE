@@ -4560,19 +4560,11 @@ static void FmtDist(wchar_t* s, int cap, int m)
     s[cap - 1] = 0;
 }
 
-// The turn's sign (VestaCore draws it as wide as r): on the unit narrowed about r's middle in the frame's pixels -
-// what the drawing changed (aspect.h)
+// The turn's sign (VestaCore VNavDrawTurn) as wide as r: not narrowed for the unit's pixels - that took a copy and a
+// squeeze of its box each frame (the user 2026-12-18: nothing that slows the drawing)
 static void DrawTurn(HDC dc, const RECT& r, int turn, COLORREF col = kText)
 {
-#ifndef UNDER_CE
-    GdiFlush();
-#endif
-    unsigned short* under = AspGrab(s_backBits, BackStride(), s_cw, s_ch, r, g_asp);
     VNavDrawTurn(dc, r, turn, col);
-#ifndef UNDER_CE
-    GdiFlush();
-#endif
-    AspNarrowBox(s_backBits, BackStride(), s_ch, r, under);
 }
 
 // The turn (the user 2026-10-26): the big card only before it - 300 m or 20 s at the speed, whichever is more -

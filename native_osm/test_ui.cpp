@@ -612,90 +612,6 @@ static int Drawn(const unsigned short* row, int w, unsigned short c, int* first)
     return n;
 }
 
-static void TestAspectRow()
-{
-    enum { W = 41 };
-    unsigned short under[W], row[W];
-    for (int x = 0; x < W; x++)
-        under[x] = (unsigned short)(0x0841 * (x % 3));   // a back of three greys
-    memcpy(row, under, sizeof(row));
-    for (int x = 10; x < 31; x++)
-        row[x] = 0xF800;   // 21 px of red over it
-    AspNarrowRow(row, under, W, true);
-    int first, n = Drawn(row, W, 0xF800, &first);
-    Check(n == 19 && first == 11, "a row: 21 px drawn narrowed to 19, about the row's middle");
-    Check(!memcmp(row, under, 11 * 2) && !memcmp(row + 30, under + 30, 11 * 2), "a row: the back where nothing is now");
-    unsigned short edge[W];
-    memcpy(edge, under, sizeof(edge));
-    edge[0] = edge[W - 1] = 0xFFFF;   // a pixel at each end
-    AspNarrowRow(edge, under, W, true);
-    Check(edge[0] == under[0] && edge[W - 1] == under[W - 1] && edge[2] != under[2] && edge[W - 3] != under[W - 3],
-          "a row: a pixel at each end - moved in to the narrowed row's ends");
-    memcpy(row, under, sizeof(row));
-    row[20] = 0xF800;
-    row[21] = 0xF800;
-    AspNarrowRow(row, under, W, false);
-    Check(Drawn(row, W, 0xF800, &first) == 2 && first == 20, "aspect off: the row as drawn");
-    unsigned short wide[257], back[257];
-    memset(back, 0, sizeof(back));
-    for (int x = 0; x < 257; x++)
-        wide[x] = 0x001F;
-    AspNarrowRow(wide, back, 257, true);
-    Check(Drawn(wide, 257, 0x001F, &first) == 257, "a row of 257 px (past kAspRowMax): as drawn");
-    unsigned short most[256];
-    for (int x = 0; x < 256; x++)
-        most[x] = 0x001F;
-    AspNarrowRow(most, back, 256, true);
-    Check(Drawn(most, 256, 0x001F, &first) == 231, "a row of 256 px (kAspRowMax): narrowed to 231");
-}
-
-// A frame 50 x 40, its rows bottom-up 52 px apart: a box of it grabbed, drawn into, narrowed
-static void TestAspectBox()
-{
-    enum { CW = 50, CH = 40, S = 52 };
-    static unsigned short f[S * CH], was[S * CH];
-    for (int i = 0; i < S * CH; i++)
-        f[i] = (unsigned short)(i * 37);
-    memcpy(was, f, sizeof(f));
-    RECT r = { 10, 5, 31, 9 };
-    unsigned short* under = AspGrab(f, S, CW, CH, r, true);
-    Check(under && under[0] == f[(CH - 1 - 5) * S + 10] && under[4 * 21 - 1] == f[(CH - 1 - 8) * S + 30],
-          "a box grabbed: its rows top-down, packed");
-    for (int y = 5; y < 9; y++)
-        for (int x = 10; x < 31; x++)
-            f[(CH - 1 - y) * S + x] = 0xF800;   // drawn: the box red
-    AspNarrowBox(f, S, CH, r, under);
-    int first, ok = 0;
-    for (int y = 5; y < 9; y++)
-        ok += Drawn(f + (CH - 1 - y) * S + 10, 21, 0xF800, &first) == 19 && first == 1;
-    Check(ok == 4, "a box narrowed: each of its rows 19 of 21, about the middle");
-    bool kept = true;
-    for (int i = 0; i < S * CH; i++) {
-        int y = CH - 1 - i / S, x = i % S;
-        if (!(y >= 5 && y < 9 && x >= 10 && x < 31))
-            kept = kept && f[i] == was[i];
-    }
-    Check(kept, "a box narrowed: the frame outside it as it was");
-    bool sides = true;
-    for (int y = 5; y < 9; y++)
-        for (int x = 10; x < 31; x++)
-            if (x < 11 || x >= 30)
-                sides = sides && f[(CH - 1 - y) * S + x] == was[(CH - 1 - y) * S + x];
-    Check(sides, "a box narrowed: its sides the frame as it was before the drawing");
-    AspNarrowBox(f, S, CH, r, NULL);   // (nothing grabbed: nothing done)
-    RECT out = { 40, 5, 51, 9 }, high = { 10, -1, 20, 9 }, empty = { 10, 5, 10, 9 }, low = { 10, 35, 20, 41 };
-    RECT left = { -1, 5, 20, 9 }, flat = { 10, 5, 20, 5 };
-    Check(!AspGrab(f, S, CW, CH, r, false), "aspect off: nothing grabbed");
-    Check(!AspGrab(NULL, S, CW, CH, r, true), "no frame: nothing grabbed");
-    Check(!AspGrab(f, S, CW, CH, out, true) && !AspGrab(f, S, CW, CH, high, true) && !AspGrab(f, S, CW, CH, low, true) &&
-          !AspGrab(f, S, CW, CH, left, true), "a box past the frame's edge: nothing grabbed");
-    Check(!AspGrab(f, S, CW, CH, empty, true) && !AspGrab(f, S, CW, CH, flat, true), "an empty box: nothing grabbed");
-    RECT all = { 0, 0, CW, CH };
-    unsigned short* whole = AspGrab(f, S, CW, CH, all, true);
-    Check(whole && whole[0] == f[(CH - 1) * S] && whole[CW * CH - 1] == f[CW - 1], "the whole frame: grabbed");
-    free(whole);
-}
-
 // The GDI's shapes narrowed (aspect.cpp): drawn black on white into a DIB, the box of what was drawn
 struct Canvas {
     HDC dc;
@@ -818,8 +734,6 @@ int main()
     TestLangFiles();
     TestLanes();
     TestAspectPure();
-    TestAspectRow();
-    TestAspectBox();
     TestAspectGdi();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
