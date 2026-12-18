@@ -9,6 +9,7 @@
 #include "lanes.h"
 #include "geocode.h"
 #include "translit.h"
+#include "aspect.h"
 
 static int s_failed, s_checks;
 
@@ -581,6 +582,228 @@ static void TestTranslit()
     TestTranslitCases();
 }
 
+// ---- aspect.h: the unit's pixels wider than tall - round and square things drawn narrower about their middle
+
+static void TestAspectPure()
+{
+    Check(AspAround(110, 100, true) == 109 && AspAround(90, 100, true) == 91, "aspect: 10 px off the centre: 9");
+    Check(AspAround(100, 100, true) == 100, "aspect: the centre stays");
+    Check(AspAround(160, 100, true) == 154 && AspAround(40, 100, true) == 46, "aspect: 60 px: 54 either side");
+    Check(AspAround(160, 100, false) == 160, "aspect off: as it was");
+    RECT r = { 100, 5, 160, 65 }, n = AspRect(r, true), o = AspRect(r, false);
+    Check(n.left == 103 && n.right == 157 && n.top == 5 && n.bottom == 65, "aspect: a 60 px box 54 wide, centred, as tall");
+    Check(o.left == 100 && o.right == 160, "aspect off: the box as it was");
+    Check(AspDisc(60, 60, 60, true) && AspDisc(58, 58, 60, true), "a square, its corners meeting: a disc");
+    Check(!AspDisc(60, 60, 59, true), "corners short of meeting: a rounded square");
+    Check(!AspDisc(60, 58, 60, true) && !AspDisc(58, 60, 60, true), "not square: no disc");
+    Check(!AspDisc(60, 60, 60, false), "aspect off: no disc to narrow");
+}
+
+static int Drawn(const unsigned short* row, int w, unsigned short c, int* first)
+{
+    int n = 0;
+    *first = -1;
+    for (int x = 0; x < w; x++)
+        if (row[x] == c) {
+            if (*first < 0)
+                *first = x;
+            n++;
+        }
+    return n;
+}
+
+static void TestAspectRow()
+{
+    enum { W = 41 };
+    unsigned short under[W], row[W];
+    for (int x = 0; x < W; x++)
+        under[x] = (unsigned short)(0x0841 * (x % 3));   // a back of three greys
+    memcpy(row, under, sizeof(row));
+    for (int x = 10; x < 31; x++)
+        row[x] = 0xF800;   // 21 px of red over it
+    AspNarrowRow(row, under, W, true);
+    int first, n = Drawn(row, W, 0xF800, &first);
+    Check(n == 19 && first == 11, "a row: 21 px drawn narrowed to 19, about the row's middle");
+    Check(!memcmp(row, under, 11 * 2) && !memcmp(row + 30, under + 30, 11 * 2), "a row: the back where nothing is now");
+    unsigned short edge[W];
+    memcpy(edge, under, sizeof(edge));
+    edge[0] = edge[W - 1] = 0xFFFF;   // a pixel at each end
+    AspNarrowRow(edge, under, W, true);
+    Check(edge[0] == under[0] && edge[W - 1] == under[W - 1] && edge[2] != under[2] && edge[W - 3] != under[W - 3],
+          "a row: a pixel at each end - moved in to the narrowed row's ends");
+    memcpy(row, under, sizeof(row));
+    row[20] = 0xF800;
+    row[21] = 0xF800;
+    AspNarrowRow(row, under, W, false);
+    Check(Drawn(row, W, 0xF800, &first) == 2 && first == 20, "aspect off: the row as drawn");
+    unsigned short wide[257], back[257];
+    memset(back, 0, sizeof(back));
+    for (int x = 0; x < 257; x++)
+        wide[x] = 0x001F;
+    AspNarrowRow(wide, back, 257, true);
+    Check(Drawn(wide, 257, 0x001F, &first) == 257, "a row of 257 px (past kAspRowMax): as drawn");
+    unsigned short most[256];
+    for (int x = 0; x < 256; x++)
+        most[x] = 0x001F;
+    AspNarrowRow(most, back, 256, true);
+    Check(Drawn(most, 256, 0x001F, &first) == 231, "a row of 256 px (kAspRowMax): narrowed to 231");
+}
+
+// A frame 50 x 40, its rows bottom-up 52 px apart: a box of it grabbed, drawn into, narrowed
+static void TestAspectBox()
+{
+    enum { CW = 50, CH = 40, S = 52 };
+    static unsigned short f[S * CH], was[S * CH];
+    for (int i = 0; i < S * CH; i++)
+        f[i] = (unsigned short)(i * 37);
+    memcpy(was, f, sizeof(f));
+    RECT r = { 10, 5, 31, 9 };
+    unsigned short* under = AspGrab(f, S, CW, CH, r, true);
+    Check(under && under[0] == f[(CH - 1 - 5) * S + 10] && under[4 * 21 - 1] == f[(CH - 1 - 8) * S + 30],
+          "a box grabbed: its rows top-down, packed");
+    for (int y = 5; y < 9; y++)
+        for (int x = 10; x < 31; x++)
+            f[(CH - 1 - y) * S + x] = 0xF800;   // drawn: the box red
+    AspNarrowBox(f, S, CH, r, under);
+    int first, ok = 0;
+    for (int y = 5; y < 9; y++)
+        ok += Drawn(f + (CH - 1 - y) * S + 10, 21, 0xF800, &first) == 19 && first == 1;
+    Check(ok == 4, "a box narrowed: each of its rows 19 of 21, about the middle");
+    bool kept = true;
+    for (int i = 0; i < S * CH; i++) {
+        int y = CH - 1 - i / S, x = i % S;
+        if (!(y >= 5 && y < 9 && x >= 10 && x < 31))
+            kept = kept && f[i] == was[i];
+    }
+    Check(kept, "a box narrowed: the frame outside it as it was");
+    bool sides = true;
+    for (int y = 5; y < 9; y++)
+        for (int x = 10; x < 31; x++)
+            if (x < 11 || x >= 30)
+                sides = sides && f[(CH - 1 - y) * S + x] == was[(CH - 1 - y) * S + x];
+    Check(sides, "a box narrowed: its sides the frame as it was before the drawing");
+    AspNarrowBox(f, S, CH, r, NULL);   // (nothing grabbed: nothing done)
+    RECT out = { 40, 5, 51, 9 }, high = { 10, -1, 20, 9 }, empty = { 10, 5, 10, 9 }, low = { 10, 35, 20, 41 };
+    RECT left = { -1, 5, 20, 9 }, flat = { 10, 5, 20, 5 };
+    Check(!AspGrab(f, S, CW, CH, r, false), "aspect off: nothing grabbed");
+    Check(!AspGrab(NULL, S, CW, CH, r, true), "no frame: nothing grabbed");
+    Check(!AspGrab(f, S, CW, CH, out, true) && !AspGrab(f, S, CW, CH, high, true) && !AspGrab(f, S, CW, CH, low, true) &&
+          !AspGrab(f, S, CW, CH, left, true), "a box past the frame's edge: nothing grabbed");
+    Check(!AspGrab(f, S, CW, CH, empty, true) && !AspGrab(f, S, CW, CH, flat, true), "an empty box: nothing grabbed");
+    RECT all = { 0, 0, CW, CH };
+    unsigned short* whole = AspGrab(f, S, CW, CH, all, true);
+    Check(whole && whole[0] == f[(CH - 1) * S] && whole[CW * CH - 1] == f[CW - 1], "the whole frame: grabbed");
+    free(whole);
+}
+
+// The GDI's shapes narrowed (aspect.cpp): drawn black on white into a DIB, the box of what was drawn
+struct Canvas {
+    HDC dc;
+    HBITMAP bmp;
+    HGDIOBJ old;
+    unsigned long* px;
+    enum { N = 120 };
+    Canvas()
+    {
+        BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), N, -N, 1, 32, BI_RGB } };
+        dc = CreateCompatibleDC(NULL);
+        bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&px, NULL, 0);
+        old = SelectObject(dc, bmp);
+        memset(px, 0xFF, N * N * 4);
+        SelectObject(dc, GetStockObject(BLACK_BRUSH));
+        SelectObject(dc, GetStockObject(BLACK_PEN));
+    }
+    ~Canvas()
+    {
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+    }
+    RECT Box()   // what was drawn: its left, top, right and bottom (past it); all 0: nothing
+    {
+        GdiFlush();
+        RECT b = { N, N, 0, 0 };
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+                if ((px[y * N + x] & 0xFFFFFF) != 0xFFFFFF) {
+                    b.left = x < b.left ? x : b.left;
+                    b.top = y < b.top ? y : b.top;
+                    b.right = x + 1 > b.right ? x + 1 : b.right;
+                    b.bottom = y + 1 > b.bottom ? y + 1 : b.bottom;
+                }
+        if (b.right == 0)
+            SetRect(&b, 0, 0, 0, 0);
+        return b;
+    }
+};
+
+static bool BoxIs(const RECT& b, int l, int t, int r, int bt)
+{
+    if (b.left == l && b.top == t && b.right == r && b.bottom == bt)
+        return true;
+    printf("  the box drawn: %d %d %d %d, wanted %d %d %d %d\n", b.left, b.top, b.right, b.bottom, l, t, r, bt);
+    return false;
+}
+
+static void TestAspectGdi()
+{
+    bool was = g_asp;
+    g_asp = true;
+    {
+        Canvas c;
+        ABox(c.dc, Ellipse, 60, 39, 20, 82, 63);   // 43 x 43 about 60: 19 left, 20 right of it
+        Check(BoxIs(c.Box(), 41, 20, 80, 63), "ABox, Ellipse: a 43 px disc 39 wide, centred, as tall");
+    }
+    {
+        Canvas c;
+        ARoundRect(c.dc, 60, 30, 30, 90, 90, 60);
+        Check(BoxIs(c.Box(), 33, 30, 87, 90), "ARoundRect: a 60 px round box 54 wide");
+    }
+    {
+        Canvas c;
+        ABox(c.dc, Rectangle, 50, 40, 10, 61, 30);
+        Check(BoxIs(c.Box(), 41, 10, 60, 30), "ABox, Rectangle: 21 px about 50 (10 left, 11 right): 19");
+    }
+    {
+        Canvas c;
+        RECT r = { 20, 5, 80, 15 };
+        AFillRect(c.dc, 50, r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        Check(BoxIs(c.Box(), 23, 5, 77, 15), "AFillRect: 60 px about its middle: 54");
+    }
+    {
+        Canvas c;
+        POINT tri[3] = { { 60, 10 }, { 80, 50 }, { 40, 50 } };
+        APoly(c.dc, Polygon, 60, tri, 3);
+        Check(BoxIs(c.Box(), 42, 10, 79, 51), "APoly, Polygon: 40 px across: 36, the tip where it was");
+        Check(tri[1].x == 80, "APoly, Polygon: the caller's points left as they were");
+    }
+    {
+        Canvas c;
+        POINT l[2] = { { 30, 60 }, { 90, 60 } };
+        APoly(c.dc, Polyline, 60, l, 2);
+        Check(BoxIs(c.Box(), 33, 60, 87, 61), "APoly, Polyline: a 60 px line 54 long");
+    }
+    g_asp = false;
+    {
+        Canvas c;
+        ABox(c.dc, Ellipse, 60, 39, 20, 82, 63);
+        Check(BoxIs(c.Box(), 39, 20, 82, 63), "aspect off: ABox as Ellipse");
+    }
+    {
+        Canvas c;
+        POINT many[17];
+        for (int i = 0; i < 17; i++) {
+            many[i].x = 10 + i * 5;
+            many[i].y = i & 1 ? 20 : 40;
+        }
+        APoly(c.dc, Polyline, 60, many, 17);
+        Check(BoxIs(c.Box(), 0, 0, 0, 0), "APoly, Polyline: more than 16 points - none drawn");
+        APoly(c.dc, Polyline, 60, many, 16);
+        Check(BoxIs(c.Box(), 10, 20, 86, 41), "APoly, Polyline: 16 points drawn (off: as they are)");
+    }
+    g_asp = was;
+}
+
 int main()
 {
     TestGeoPaths();
@@ -594,6 +817,10 @@ int main()
     TestLang();
     TestLangFiles();
     TestLanes();
+    TestAspectPure();
+    TestAspectRow();
+    TestAspectBox();
+    TestAspectGdi();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

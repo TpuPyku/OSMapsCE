@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 static size_t s_big;   // the biggest allocation the decoder asked for
 static void* CountMalloc(size_t n)
@@ -124,15 +125,14 @@ static bool PixelsRight(int len)
     return right;
 }
 
-// The overlay drawn back into RGBA (runs: u16 skip, u16 count, then the pixels) equals the picture with its
-// see-through pixels zeroed
-static bool SameAsPicture(const Overlay* ov, int len)
+static unsigned char s_back[600 * 450 * 4];
+
+// The overlay drawn back into RGBA in s_back (runs: u16 skip, u16 count, then the pixels), the see-through zeroed;
+// false: its runs not right - each row's within its width, ending where the next row starts (the block's end)
+static bool Unpack(const Overlay* ov)
 {
-    int w, h, comp;
-    unsigned char* px = stbi_load_from_memory(s_png, len, &w, &h, &comp, 4);
-    static unsigned char back[600 * 450 * 4];
-    memset(back, 0, sizeof(back));
-    bool fits = true;   // each row's runs within its width, ending where the next row starts (the block's end)
+    memset(s_back, 0, sizeof(s_back));
+    bool fits = true;
     for (int y = 0; y < ov->h; y++) {
         const unsigned char* p = (const unsigned char*)ov + ov->rowOfs[y];
         int runs = *(const unsigned short*)p, x = 0;
@@ -140,23 +140,31 @@ static bool SameAsPicture(const Overlay* ov, int len)
         for (int r = 0; r < runs && fits; r++) {
             const unsigned short* run = (const unsigned short*)p;
             x += run[0];
-            fits = run[1] > 0 && x + run[1] <= w;
+            fits = run[1] > 0 && x + run[1] <= ov->w;
             if (fits)
-                memcpy(back + (y * w + x) * 4, p + 4, run[1] * 4);
+                memcpy(s_back + (y * ov->w + x) * 4, p + 4, run[1] * 4);
             x += run[1];
             p += 4 + run[1] * 4;
         }
         unsigned end = y + 1 < ov->h ? ov->rowOfs[y + 1] : (unsigned)ov->bytes;
         fits = fits && p == (const unsigned char*)ov + end;
     }
-    if (!fits) {
+    return fits;
+}
+
+// The overlay drawn back equals the picture with its see-through pixels zeroed
+static bool SameAsPicture(const Overlay* ov, int len)
+{
+    int w, h, comp;
+    unsigned char* px = stbi_load_from_memory(s_png, len, &w, &h, &comp, 4);
+    if (!Unpack(ov)) {
         stbi_image_free(px);
         return false;
     }
     for (int i = 0; i < w * h; i++)
         if (!px[i * 4 + 3])
             memset(px + i * 4, 0, 4);
-    bool same = !memcmp(back, px, w * h * 4);
+    bool same = !memcmp(s_back, px, w * h * 4);
     stbi_image_free(px);
     return same;
 }
@@ -174,6 +182,49 @@ static void TestSound()
     Check(ov && ov->w == 600 && ov->h == 450, "a traffic overlay, 600x450 RGBA, decodes");
     Check(ov && SameAsPicture(ov, n), "the overlay's runs give back the picture, the see-through left out");
     Check(ov && ov->bytes < 600 * 450 * 4 * 3 / 4, "the see-through pixels not stored");
+    free(ov);
+}
+
+// The picture's pixel at x.f of row y (f of 256) mixed with the next, weighed by their alpha: its channel c (3: alpha)
+static double Between(const unsigned char* px, int w, int y, int x, int f, int c)
+{
+    const unsigned char* a = px + (y * w + x) * 4, *b = a + 4;
+    double wa = (256 - f) / 256.0, wb = f / 256.0, al = a[3] * wa + b[3] * wb;
+    if (c == 3)
+        return al;
+    return al > 0 ? (a[c] * a[3] * wa + b[c] * b[3] * wb) / al : 0;
+}
+
+// A button's picture for the unit (asp): 0.904 as wide, as tall; each new pixel the two under its middle mixed by
+// their alpha (a see-through one's colour weighs nothing: no dark edges), the see-through ones not stored
+static void TestNarrowSign()
+{
+    int n = Png(600, 450, 4);
+    Overlay* ov = OverlayFromMemory(s_png, n, true);
+    Check(ov && ov->w == 542 && ov->h == 450, "a sign narrowed: 600 -> 542 wide (0.904), as tall");
+    if (!ov || !Unpack(ov)) {
+        Check(false, "a sign narrowed: its runs right");
+        free(ov);
+        return;
+    }
+    int w, h, comp, bad = 0, clear = 0;
+    unsigned char* px = stbi_load_from_memory(s_png, n, &w, &h, &comp, 4);
+    for (int y = 0; y < h; y += 7)
+        for (int x = 0; x < ov->w; x++) {
+            int pos = (2 * x + 1) * w * 128 / ov->w - 128;   // (the middle in the old row, in 1/256)
+            const unsigned char* got = s_back + (y * ov->w + x) * 4;
+            double al = Between(px, w, y, pos >> 8, pos & 255, 3);
+            bad += fabs(got[3] - al) > 2;
+            for (int c = 0; c < 3 && al >= 8; c++)
+                bad += fabs(got[c] - Between(px, w, y, pos >> 8, pos & 255, c)) > 0.5 + 1.5 * 255 / al;   // (1.5 steps of 8 bits times alpha)
+            clear += al < 1 && got[3] == 0;
+        }
+    Check(!bad, "a sign narrowed: each pixel the two under it, mixed by their alpha");
+    Check(clear > 1000, "a sign narrowed: its see-through stripes still see-through");
+    stbi_image_free(px);
+    free(ov);
+    ov = OverlayFromMemory(s_png, Png(1, 3, 4), true);
+    Check(ov && ov->w == 1 && ov->h == 3, "a sign 1 px wide: stays 1");
     free(ov);
 }
 
@@ -278,6 +329,7 @@ int main()
     CreateDirectory(L"obj", NULL);
     CreateDirectory(L"obj\\image", NULL);
     TestSound();
+    TestNarrowSign();
     TestBroken();
     TestPngFits();
     TestTileFile();

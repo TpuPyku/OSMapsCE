@@ -11,6 +11,7 @@
 #define STBI_ASSERT(x) ((void)0)
 #define STBI_MAX_DIMENSIONS 1024   // the biggest picture is the background, 800x480: a damaged header asks for no more
 #include "stb_image.h"
+#include "vaspect.h"
 
 // 16bpp RGB565 bottom-up DIB section: the unit's screen format, so blits need no
 // conversion, and a third less memory than 24bpp. Returns the pixels, NULL on failure.
@@ -147,15 +148,46 @@ static int OverlayRow(const unsigned char* row, int w, unsigned char* base, int 
     return pos;
 }
 
+// A picture's pixel, R, G, B, A (in this order: a little-endian long), for vaspect.h's PxAspSqueeze: all four mixed
+struct Rgba { unsigned long v; };
+
+static Rgba PxAspMix(Rgba a, Rgba b, int f)
+{
+    Rgba m = { PxAspMix(a.v, b.v, f) | PxAspMix(a.v >> 24, b.v >> 24, f) << 24 };   // (R, G, B; A)
+    return m;
+}
+
+// The n pixels' colour times their alpha, or (back) divided by it: a see-through pixel's colour then weighs nothing
+// in a mix (no dark edge from its black)
+static void Premultiply(unsigned char* p, int n, bool back)
+{
+    for (int i = 0; i < n; i++, p += 4)
+        for (int c = 0; c < 3; c++)
+            p[c] = (unsigned char)(back ? (p[3] ? (p[c] * 255 + p[3] / 2) / p[3] : 0) : (p[c] * p[3] + 127) / 255);
+}
+
+// A button's picture narrowed for the unit's pixels (aspect.h; asp: on), its rows then packed *w apart
+static void Narrow(unsigned char* rgba, int* w, int h, bool asp)
+{
+    int dw = PxAspX(*w, asp);
+    if (dw >= *w)
+        return;
+    Premultiply(rgba, *w * h, false);
+    PxAspSqueeze((Rgba*)rgba, *w, h, dw);
+    *w = dw;
+    Premultiply(rgba, dw * h, true);
+}
+
 // Traffic overlays keep their alpha: they are blended over the base map by hand
 // (AlphaBlend is not available on every CE build). Transparent pixels are not stored
 // (see Overlay): a Yandex image takes ~1/3 of its 1 MB RGBA size.
-Overlay* OverlayFromMemory(const unsigned char* data, int len)
+Overlay* OverlayFromMemory(const unsigned char* data, int len, bool asp)
 {
     int w, h;
     unsigned char* rgba = Decode(data, len, &w, &h, 4);
     if (!rgba)
         return NULL;
+    Narrow(rgba, &w, h, asp);
     // pass 0 measures, pass 1 writes
     int head = (sizeof(Overlay) + (h - 1) * sizeof(unsigned int) + 3) & ~3;
     Overlay* ov = NULL;

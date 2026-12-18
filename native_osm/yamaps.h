@@ -136,7 +136,7 @@ struct Overlay {
     int          bytes;      // whole block, for the memory budget
     unsigned int rowOfs[1];  // h entries
 };
-Overlay* OverlayFromMemory(const unsigned char* data, int len);   // free() it
+Overlay* OverlayFromMemory(const unsigned char* data, int len, bool asp = false);   // free() it; asp: narrowed (aspect.h)
 
 // Tiles. OSM and 2GIS: 256 px slippy tiles x, y at zoom z.
 // Yandex traffic: Static API images 600x450 laid edge to edge in Yandex world pixels,

@@ -16,6 +16,7 @@
 #include "vtouch.h"    // VestaCore: the finger on the resistive panel, filtered
 #include "vtheme.h"    // VestaCore: the accents' table (kVAccents)
 #include "vkbd.h"      // VestaCore: the keyboard's keys (one for every program; its long press: the others)
+#include "aspect.h"    // the unit's pixels wider than tall: round and square things drawn narrower
 static const wchar_t* const kRelease = L"2.4";   // raise by hand: minor - significant changes, major - big releases
 
 // ---------------------------------------------------------------- UI layout
@@ -1865,7 +1866,7 @@ static Overlay* LoadSign(const wchar_t* name, int pressed)
     int len;
     Overlay* ov = NULL;
     if (ReadWholeFile(path, &data, &len)) {
-        ov = OverlayFromMemory(data, len);
+        ov = OverlayFromMemory(data, len, g_asp);   // (narrower for the unit's pixels)
         free(data);
     }
     if (!ov)
@@ -2000,9 +2001,12 @@ static int BackStride()
 }
 
 // The map under r at a quarter of its brightness (two shifts and a mask per RGB565 pixel), rounded corners
-// of the given radius. Without the frame's pixels (no DIB): filled with the bar colour instead.
-static void Darken(HDC dc, const RECT& r, int radius, int shift = 2)
+// of the given radius (a disc: narrower on the unit, aspect.h). Without the frame's pixels (no DIB): filled with the
+// bar colour instead.
+static void Darken(HDC dc, const RECT& box, int radius, int shift = 2)
 {
+    bool disc = AspDisc(box.right - box.left, box.bottom - box.top, 2 * radius, g_asp);
+    RECT r = AspRect(box, disc);
     unsigned short mask = shift == 3 ? 0x18E3 : 0x39E7;   // (RGB565 >> 2 or >> 3, the bits that cross out)
     if (!s_backBits) {
         HBRUSH b = CreateSolidBrush(kInk);
@@ -2015,12 +2019,35 @@ static void Darken(HDC dc, const RECT& r, int radius, int shift = 2)
 #endif
     int stride = BackStride();
     for (int y = r.top < 0 ? 0 : r.top; y < r.bottom && y < s_ch; y++) {
-        int inset = CornerInset(radius, y, r.top, r.bottom);
+        int inset = PxAspX(CornerInset(radius, y, r.top, r.bottom), disc);
         unsigned short* p = s_backBits + (s_ch - 1 - y) * stride;
         int x1 = r.right - inset > s_cw ? s_cw : r.right - inset;
         for (int x = r.left + inset < 0 ? 0 : r.left + inset; x < x1; x++)
             p[x] = (unsigned short)((p[x] >> shift) & mask);
     }
+}
+
+// A pen and a brush chosen into dc while this lives, the old ones back after, the two deleted (a stock one: no harm)
+struct Tools {
+    HDC dc;
+    HGDIOBJ pen, brush, op, ob;
+    Tools(HDC d, HGDIOBJ p, HGDIOBJ b) : dc(d), pen(p), brush(b), op(SelectObject(d, p)), ob(SelectObject(d, b)) {}
+    ~Tools()
+    {
+        SelectObject(dc, ob);
+        SelectObject(dc, op);
+        DeleteObject(brush);
+        DeleteObject(pen);
+    }
+};
+
+// RoundRect's box, its corners d across; a disc narrower on the unit, about its middle (aspect.h)
+static void RoundBox(HDC dc, const RECT& r, int d)
+{
+    if (AspDisc(r.right - r.left, r.bottom - r.top, d, g_asp))
+        ARoundRect(dc, (r.left + r.right) / 2, r.left, r.top, r.right, r.bottom, d);
+    else
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, d, d);
 }
 
 // A sign picture blended into the frame at (x, y) by its alpha.
@@ -2082,7 +2109,7 @@ static void BackDisc(HDC dc, bool down)
     RECT c = { 18, 420, 70, 472 };
     HBRUSH b = CreateSolidBrush(down ? kOrange : kPanel2);
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Ellipse(dc, c.left, c.top, c.right + 1, c.bottom + 1);
+    ABox(dc, Ellipse, 44, c.left, c.top, c.right + 1, c.bottom + 1);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(b);
@@ -2097,12 +2124,8 @@ static void Hairline(HDC dc, const RECT& r, int radius)
 {
     if (!g_cfg.night)
         return;
-    HPEN pen = CreatePen(PS_SOLID, 1, kHair);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
+    Tools t(dc, CreatePen(PS_SOLID, 1, kHair), GetStockObject(NULL_BRUSH));
+    RoundBox(dc, r, radius * 2);
 }
 
 // A card over the map (design v3): the map under it at a quarter of its brightness - see-through (the user
@@ -2114,7 +2137,8 @@ static void Card(HDC dc, const RECT& r, int radius)
     Hairline(dc, r, radius);
 }
 
-// The car's glow: the accent laid softly around it (as VestaHome's saver spot), straight into the frame's pixels.
+// The car's glow: the accent laid softly around it (as VestaHome's saver spot), straight into the frame's pixels
+// (round on the unit: its weights narrower, aspect.h).
 static void Glow(int cx, int cy)
 {
     static unsigned char w[61][61];   // the weight, 0..115, made once
@@ -2122,7 +2146,8 @@ static void Glow(int cx, int cy)
     if (!made) {
         for (int y = 0; y < 61; y++)
             for (int x = 0; x < 61; x++) {
-                double d = sqrt((double)((x - 30) * (x - 30) + (y - 30) * (y - 30))) / 30;
+                int ux = PxAspUnX(x - 30, g_asp);
+                double d = sqrt((double)(ux * ux + (y - 30) * (y - 30))) / 30;
                 w[y][x] = (unsigned char)(d >= 1 ? 0 : 115 * (1 - d) * (1 - d));
             }
         made = true;
@@ -2178,9 +2203,9 @@ static void DrawGpsMarker(HDC dc, double cx, double cy, double vx, double vy, do
             pts[i].x = px + (int)floor(shape[i][0] * c - shape[i][1] * s + 0.5);
             pts[i].y = py + (int)floor(shape[i][0] * s + shape[i][1] * c + 0.5);
         }
-        Polygon(dc, pts, 4);
+        APoly(dc, Polygon, px, pts, 4);
     } else {
-        Ellipse(dc, px - 9, py - 9, px + 9, py + 9);
+        ABox(dc, Ellipse, px, px - 9, py - 9, px + 9, py + 9);
     }
 
     SelectObject(dc, op);
@@ -3122,13 +3147,13 @@ static void DrawPin(HDC dc, int x, int y)
     HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
     HBRUSH sh = CreateSolidBrush(RGB(40, 40, 40)), acc = CreateSolidBrush(kOrange), ink = CreateSolidBrush(kInk);
     HGDIOBJ ob = SelectObject(dc, sh);
-    Ellipse(dc, x - 8, y - 3, x + 9, y + 4);
+    ABox(dc, Ellipse, x, x - 8, y - 3, x + 9, y + 4);
     SelectObject(dc, acc);
     POINT tip[3] = { { x - 12, y - 22 }, { x + 12, y - 22 }, { x, y } };
-    Polygon(dc, tip, 3);
-    Ellipse(dc, x - 14, y - 42, x + 15, y - 13);
+    APoly(dc, Polygon, x, tip, 3);
+    ABox(dc, Ellipse, x, x - 14, y - 42, x + 15, y - 13);
     SelectObject(dc, ink);
-    Ellipse(dc, x - 5, y - 33, x + 6, y - 22);
+    ABox(dc, Ellipse, x, x - 5, y - 33, x + 6, y - 22);
     SelectObject(dc, ob);
     SelectObject(dc, op);
     DeleteObject(sh);
@@ -3143,7 +3168,7 @@ static void Badge(HDC dc, HFONT font, COLORREF fill, int edge, const RECT& r, in
     HPEN pen = CreatePen(PS_SOLID, edge, RGB(255, 255, 255));
     HBRUSH br = CreateSolidBrush(fill);
     HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, round, round);
+    RoundBox(dc, r, round);
     SelectObject(dc, ob);
     SelectObject(dc, op);
     DeleteObject(br);
@@ -3331,14 +3356,19 @@ static void DrawRoute(HDC dc, double cx, double cy, double vx, double vy, double
     }
 }
 
-static void Disc(HDC dc, int x, int y, int r, COLORREF c)
+static void Disc(HDC dc, int x, int y, int r, COLORREF c)   // (round on the unit: narrower, aspect.h)
 {
-    HBRUSH b = CreateSolidBrush(c);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Ellipse(dc, x - r, y - r, x + r + 1, y + r + 1);
-    SelectObject(dc, op);
-    SelectObject(dc, ob);
-    DeleteObject(b);
+    Tools t(dc, GetStockObject(NULL_PEN), CreateSolidBrush(c));
+    ABox(dc, Ellipse, x, x - r, y - r, x + r + 1, y + r + 1);
+}
+
+// A sign's outline in c, w px wide: the ellipse in the box e and the line (2 points; NULL: none), narrowed about cx
+static void Outlined(HDC dc, int w, COLORREF c, int cx, const RECT& e, const POINT* line)
+{
+    Tools t(dc, CreatePen(PS_SOLID, w, c), GetStockObject(NULL_BRUSH));
+    ABox(dc, Ellipse, cx, e.left, e.top, e.right, e.bottom);
+    if (line)
+        APoly(dc, Polyline, cx, line, 2);
 }
 
 // The trip's track (s_trk; the design review 2026-12-07: "the past", not the route): its line (GeoLine, under the
@@ -3418,7 +3448,7 @@ static void FavPoly(HDC dc, const signed char (*pt)[2], int n, int x, int y, int
     }
     HBRUSH b = CreateSolidBrush(c);
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Polygon(dc, q, n);
+    APoly(dc, Polygon, x, q, n);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(b);
@@ -3451,7 +3481,7 @@ static void DrawFavMarks(HDC dc, double cx, double cy, double vx, double vy, dou
         HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
         HBRUSH br = CreateSolidBrush(kPanel2);
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-        Ellipse(dc, x - 16, y - 16, x + 17, y + 17);
+        ABox(dc, Ellipse, x, x - 16, y - 16, x + 17, y + 17);
         SelectObject(dc, ob);
         SelectObject(dc, op);
         DeleteObject(br);
@@ -3512,12 +3542,12 @@ static void SignalMark(HDC dc, int x, int y)   // a dark box of three lights
     static const COLORREF kLights[3] = { RGB(230, 60, 50), RGB(245, 190, 40), RGB(60, 190, 90) };
     HBRUSH box = CreateSolidBrush(RGB(30, 34, 40));
     HGDIOBJ ob = SelectObject(dc, box), op = SelectObject(dc, GetStockObject(WHITE_PEN));
-    RoundRect(dc, x - 6, y - 12, x + 7, y + 13, 5, 5);
+    ARoundRect(dc, x, x - 6, y - 12, x + 7, y + 13, 5);
     SelectObject(dc, GetStockObject(NULL_PEN));
     for (int i = 0; i < 3; i++) {
         HBRUSH b = CreateSolidBrush(kLights[i]);
         SelectObject(dc, b);
-        Ellipse(dc, x - 3, y - 10 + i * 7, x + 5, y - 2 + i * 7);
+        ABox(dc, Ellipse, x, x - 3, y - 10 + i * 7, x + 5, y - 2 + i * 7);
         SelectObject(dc, box);
         DeleteObject(b);
     }
@@ -3526,10 +3556,11 @@ static void SignalMark(HDC dc, int x, int y)   // a dark box of three lights
     DeleteObject(box);
 }
 
-static void Hump(HDC dc, int x, int y, int w)   // a bump's shape, its base at y, w each side
+// A bump's shape, its base at y, w each side (cx: the sign's middle)
+static void Hump(HDC dc, int cx, int x, int y, int w)
 {
     POINT h[4] = { { x - w, y }, { x - w / 2, y - 6 }, { x + w / 2, y - 6 }, { x + w, y } };
-    Polygon(dc, h, 4);
+    APoly(dc, Polygon, cx, h, 4);
 }
 
 // The picture in a warning triangle (the ink's brush selected, no pen), as the road signs have it (the user 2026-11-28:
@@ -3538,7 +3569,7 @@ static void Hump(HDC dc, int x, int y, int w)   // a bump's shape, its base at y
 static void WarnGlyph(HDC dc, int x, int y, int kind, int type)
 {
     if (kind == LAY_BUMP) {
-        Hump(dc, x, y + 7, 7);
+        Hump(dc, x, x, y + 7, 7);
         return;
     }
     switch (type) {
@@ -3547,33 +3578,33 @@ static void WarnGlyph(HDC dc, int x, int y, int kind, int type)
         HGDIOBJ op = SelectObject(dc, walk);
         POINT body[2] = { { x + 1, y - 1 }, { x - 1, y + 3 } }, legs[3] = { { x - 5, y + 8 }, { x - 1, y + 3 }, { x + 4, y + 8 } },
               arms[3] = { { x - 4, y + 2 }, { x, y }, { x + 4, y + 2 } };
-        Ellipse(dc, x, y - 6, x + 4, y - 2);
-        Polyline(dc, body, 2);
-        Polyline(dc, legs, 3);
-        Polyline(dc, arms, 3);
+        ABox(dc, Ellipse, x, x, y - 6, x + 4, y - 2);
+        APoly(dc, Polyline, x, body, 2);
+        APoly(dc, Polyline, x, legs, 3);
+        APoly(dc, Polyline, x, arms, 3);
         SelectObject(dc, op);
         DeleteObject(walk);
         break;
     }
     case DANGER_BAD_ROAD:
-        Hump(dc, x - 4, y + 7, 4);
-        Hump(dc, x + 4, y + 7, 4);
+        Hump(dc, x, x - 4, y + 7, 4);
+        Hump(dc, x, x + 4, y + 7, 4);
         break;
     case DANGER_TURN: {
         POINT arrow[7] = { { x - 4, y + 8 }, { x - 4, y - 1 }, { x + 1, y - 1 }, { x + 1, y - 5 }, { x + 7, y + 1 },
                            { x + 1, y + 7 }, { x + 1, y + 3 } };
         POINT stem[4] = { { x - 4, y + 8 }, { x + 1, y + 3 }, { x, y + 3 }, { x - 1, y + 8 } };
-        Polygon(dc, arrow, 7);
-        Polygon(dc, stem, 4);
+        APoly(dc, Polygon, x, arrow, 7);
+        APoly(dc, Polygon, x, stem, 4);
         break;
     }
     case DANGER_CROSSROADS:
-        Rectangle(dc, x - 1, y - 5, x + 2, y + 9);
-        Rectangle(dc, x - 6, y + 1, x + 7, y + 4);
+        ABox(dc, Rectangle, x, x - 1, y - 5, x + 2, y + 9);
+        ABox(dc, Rectangle, x, x - 6, y + 1, x + 7, y + 4);
         break;
     default:
-        Rectangle(dc, x - 1, y - 5, x + 2, y + 4);   // (no pen: the right and bottom edges not drawn)
-        Rectangle(dc, x - 1, y + 5, x + 2, y + 8);
+        ABox(dc, Rectangle, x, x - 1, y - 5, x + 2, y + 4);   // (no pen: the right and bottom edges not drawn)
+        ABox(dc, Rectangle, x, x - 1, y + 5, x + 2, y + 8);
     }
 }
 
@@ -3584,7 +3615,7 @@ static void WarnSign(HDC dc, int x, int y, int kind, int type)
     HBRUSH y1 = CreateSolidBrush(RGB(250, 205, 50)), ink = CreateSolidBrush(RGB(25, 25, 25));
     HPEN pen = CreatePen(PS_SOLID, 2, RGB(190, 40, 40));
     HGDIOBJ ob = SelectObject(dc, y1), op = SelectObject(dc, pen);
-    Polygon(dc, tri, 3);
+    APoly(dc, Polygon, x, tri, 3);
     SelectObject(dc, ink);
     SelectObject(dc, GetStockObject(NULL_PEN));
     WarnGlyph(dc, x, y, kind, type);
@@ -3602,13 +3633,13 @@ static void CameraMark(HDC dc, int x, int y, int type, int limit)
     COLORREF plate = type == 5 ? RGB(230, 130, 30) : RGB(35, 95, 200);
     HBRUSH b = CreateSolidBrush(plate), white = CreateSolidBrush(RGB(255, 255, 255));
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(WHITE_PEN));
-    RoundRect(dc, x - 11, y - 9, x + 12, y + 12, 7, 7);
+    ARoundRect(dc, x, x - 11, y - 9, x + 12, y + 12, 7);
     SelectObject(dc, white);
     SelectObject(dc, GetStockObject(NULL_PEN));
-    RoundRect(dc, x - 7, y - 3, x + 8, y + 8, 3, 3);   // the body
-    Rectangle(dc, x - 3, y - 6, x + 3, y - 2);          // its top
+    ARoundRect(dc, x, x - 7, y - 3, x + 8, y + 8, 3);   // the body
+    ABox(dc, Rectangle, x, x - 3, y - 6, x + 3, y - 2);       // its top
     SelectObject(dc, b);
-    Ellipse(dc, x - 3, y - 1, x + 4, y + 6);            // the lens
+    ABox(dc, Ellipse, x, x - 3, y - 1, x + 4, y + 6);         // the lens
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(white);
@@ -3616,7 +3647,7 @@ static void CameraMark(HDC dc, int x, int y, int type, int limit)
     if (type == 3) {   // red light
         HBRUSH red = CreateSolidBrush(RGB(230, 50, 40));
         HGDIOBJ o2 = SelectObject(dc, red), p2 = SelectObject(dc, GetStockObject(WHITE_PEN));
-        Ellipse(dc, x - 15, y - 15, x - 5, y - 5);
+        ABox(dc, Ellipse, x, x - 15, y - 15, x - 5, y - 5);
         SelectObject(dc, p2);
         SelectObject(dc, o2);
         DeleteObject(red);
@@ -3627,7 +3658,7 @@ static void CameraMark(HDC dc, int x, int y, int type, int limit)
         t[7] = 0;
         HPEN ring = CreatePen(PS_SOLID, 2, RGB(210, 40, 40));
         HGDIOBJ o3 = SelectObject(dc, GetStockObject(WHITE_BRUSH)), p3 = SelectObject(dc, ring);
-        Ellipse(dc, x + 2, y - 20, x + 21, y - 1);
+        ABox(dc, Ellipse, x + 11, x + 2, y - 20, x + 21, y - 1);   // (about its own middle: the number's)
         SelectObject(dc, p3);
         SelectObject(dc, o3);
         DeleteObject(ring);
@@ -3640,7 +3671,7 @@ static void ParkingMark(HDC dc, int x, int y, int fee)   // red paid, green free
     COLORREF c = fee == FEE_PAID ? kParkPaid : fee == FEE_FREE ? kParkFree : RGB(110, 120, 130);
     HBRUSH b = CreateSolidBrush(c);
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(WHITE_PEN));
-    RoundRect(dc, x - 11, y - 11, x + 12, y + 12, 7, 7);
+    ARoundRect(dc, x, x - 11, y - 11, x + 12, y + 12, 7);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(b);
@@ -4064,7 +4095,8 @@ static void Tile(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int radi
     HPEN pen = CreatePen(PS_SOLID, 2, border);
     HGDIOBJ ob = SelectObject(dc, brush);
     HGDIOBJ op = SelectObject(dc, pen);
-    RoundRect(dc, r.left + 1, r.top + 1, r.right - 1, r.bottom - 1, radius, radius);
+    RECT in = { r.left + 1, r.top + 1, r.right - 1, r.bottom - 1 };
+    RoundBox(dc, in, radius);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(pen);
@@ -4331,15 +4363,10 @@ static void DrawInfoSheet(HDC dc)
 // A globe (a region outside the former USSR: the user 2026-11-12) - a circle, its meridian and equator - at (x, y), r
 static void GlobeSign(HDC dc, int x, int y, int r, COLORREF c)
 {
-    HPEN pen = CreatePen(PS_SOLID, 2, c);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Ellipse(dc, x - r, y - r, x + r + 1, y + r + 1);
-    Ellipse(dc, x - r / 2, y - r, x + r / 2 + 1, y + r + 1);
+    RECT e = { x - r, y - r, x + r + 1, y + r + 1 }, m = { x - r / 2, y - r, x + r / 2 + 1, y + r + 1 };
     POINT eq[2] = { { x - r, y }, { x + r, y } };
-    Polyline(dc, eq, 2);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
+    Outlined(dc, 2, c, x, e, eq);
+    Outlined(dc, 2, c, x, m, NULL);   // the meridian
 }
 
 // A region's row: its title (a globe before it when outside the former USSR), its size and state, its button
@@ -4533,9 +4560,19 @@ static void FmtDist(wchar_t* s, int cap, int m)
     s[cap - 1] = 0;
 }
 
+// The turn's sign (VestaCore draws it as wide as r): on the unit narrowed about r's middle in the frame's pixels -
+// what the drawing changed (aspect.h)
 static void DrawTurn(HDC dc, const RECT& r, int turn, COLORREF col = kText)
 {
+#ifndef UNDER_CE
+    GdiFlush();
+#endif
+    unsigned short* under = AspGrab(s_backBits, BackStride(), s_cw, s_ch, r, g_asp);
     VNavDrawTurn(dc, r, turn, col);
+#ifndef UNDER_CE
+    GdiFlush();
+#endif
+    AspNarrowBox(s_backBits, BackStride(), s_ch, r, under);
 }
 
 // The turn (the user 2026-10-26): the big card only before it - 300 m or 20 s at the speed, whichever is more -
@@ -4906,9 +4943,9 @@ static void DrawLimit(HDC dc, int cx, int cy, int v)
 {
     HBRUSH red = CreateSolidBrush(RGB(214, 30, 30)), white = CreateSolidBrush(RGB(255, 255, 255));
     HGDIOBJ ob = SelectObject(dc, red), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Ellipse(dc, cx - 21, cy - 21, cx + 22, cy + 22);
+    ABox(dc, Ellipse, cx, cx - 21, cy - 21, cx + 22, cy + 22);
     SelectObject(dc, white);
-    Ellipse(dc, cx - 15, cy - 15, cx + 16, cy + 16);
+    ABox(dc, Ellipse, cx, cx - 15, cy - 15, cx + 16, cy + 16);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(red);
@@ -4926,8 +4963,8 @@ static void CloseX(HDC dc, int x, int y, bool down)
     HPEN pen = CreatePen(PS_SOLID, 3, down ? kInk : kText);
     HGDIOBJ op = SelectObject(dc, pen);
     POINT a[2] = { { x + 13, y + 13 }, { x + 28, y + 28 } }, b2[2] = { { x + 28, y + 13 }, { x + 13, y + 28 } };
-    Polyline(dc, a, 2);
-    Polyline(dc, b2, 2);
+    APoly(dc, Polyline, x + 20, a, 2);
+    APoly(dc, Polyline, x + 20, b2, 2);
     SelectObject(dc, op);
     DeleteObject(pen);
 }
@@ -6337,7 +6374,7 @@ static void DrawLayersCard(HDC dc)
         HBRUSH knob = CreateSolidBrush(on ? kInk : kTextDim);
         HGDIOBJ ob = SelectObject(dc, knob), op = SelectObject(dc, GetStockObject(NULL_PEN));
         int kx = on ? t.right - 15 : t.left + 15;
-        Ellipse(dc, kx - 11, t.top + 4, kx + 12, t.bottom - 3);
+        ABox(dc, Ellipse, kx, kx - 11, t.top + 4, kx + 12, t.bottom - 3);
         SelectObject(dc, op);
         SelectObject(dc, ob);
         DeleteObject(knob);
@@ -6586,14 +6623,9 @@ static void LpAddress(wchar_t* title, wchar_t* sub)   // the long press's point:
 
 static void Magnifier(HDC dc, int x, int y, COLORREF c)   // the search's sign, centred on x, y
 {
-    HPEN pen = CreatePen(PS_SOLID, 3, c);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Ellipse(dc, x - 9, y - 9, x + 6, y + 6);
-    MoveToEx(dc, x + 4, y + 4, NULL);
-    LineTo(dc, x + 10, y + 10);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
+    RECT e = { x - 9, y - 9, x + 6, y + 6 };
+    POINT h[2] = { { x + 4, y + 4 }, { x + 10, y + 10 } };
+    Outlined(dc, 3, c, x, e, h);
 }
 
 static void DrawWhere(HDC dc)
@@ -7852,6 +7884,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
             *q = 0;
     }
     bool routeArg = cmdLine && (!wcsncmp(cmdLine, L"route\t", 6) || !wcsncmp(cmdLine, L"track\t", 6));
+#ifndef UNDER_CE
+    g_asp = cmdLine && wcsstr(cmdLine, L"/aspect");   // the unit's look on the PC's square pixels (aspect.h)
+#endif
     GetModuleFileName(NULL, g_dir, MAX_PATH);
     wchar_t* slash = wcsrchr(g_dir, L'\\');
     if (slash)

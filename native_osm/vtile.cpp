@@ -1,5 +1,6 @@
 #include "yamaps.h"
 #include "translit.h"
+#include "aspect.h"   // the unit's pixels wider than tall: the signs narrower
 
 // Vector map tiles (2026-10-27, after VTileTest on the unit): OpenMapTiles vector tiles from OpenFreeMap (Mapbox Vector
 // Tile = protobuf, no key, z0-14) drawn into the same 256 x 256 RGB565 tiles the raster map uses - the mosaic, the
@@ -1387,16 +1388,17 @@ static void Name(HDC dc, int x, int y, const wchar_t* s, int n, const Style& st,
     StampDraw(dc, key, l - kM, t - kM, w, h, NamePaint, &a, ox, oy);
 }
 
-// A filling station (a pump in a disc) or a car park ("P" in a rounded square), 20 px, centred on (x, y).
+// A filling station (a pump in a disc) or a car park ("P" in a rounded square), 20 px, centred on (x, y) (narrower
+// on the unit, aspect.h).
 static void PoiSign(HDC dc, int x, int y, int kind, const Style& st)
 {
     HBRUSH br = CreateSolidBrush(RGB(st.r, st.g, st.b));
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(255, 255, 255));
     HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pen);
     if (kind == K_FUEL)
-        Ellipse(dc, x - 10, y - 10, x + 10, y + 10);
+        ABox(dc, Ellipse, x, x - 10, y - 10, x + 10, y + 10);
     else
-        RoundRect(dc, x - 9, y - 9, x + 10, y + 10, 6, 6);
+        ARoundRect(dc, x, x - 9, y - 9, x + 10, y + 10, 6);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(pen);
@@ -1404,24 +1406,24 @@ static void PoiSign(HDC dc, int x, int y, int kind, const Style& st)
     HBRUSH white = CreateSolidBrush(RGB(255, 255, 255));
     if (kind == K_FUEL) {   // the pump: a body with its window, the hose to the right
         RECT body = { x - 5, y - 6, x + 2, y + 7 };
-        FillRect(dc, &body, white);
+        AFillRect(dc, x, body, white);
         HBRUSH bb = CreateSolidBrush(RGB(st.r, st.g, st.b));
         RECT win = { x - 4, y - 5, x + 1, y - 1 };
-        FillRect(dc, &win, bb);
+        AFillRect(dc, x, win, bb);
         DeleteObject(bb);
         RECT hose = { x + 3, y - 3, x + 5, y + 4 };
-        FillRect(dc, &hose, white);
+        AFillRect(dc, x, hose, white);
         RECT top = { x + 2, y - 4, x + 4, y - 2 };
-        FillRect(dc, &top, white);
+        AFillRect(dc, x, top, white);
     } else {   // "P" of 2 px strokes
         RECT stem = { x - 4, y - 6, x - 1, y + 7 };
-        FillRect(dc, &stem, white);
+        AFillRect(dc, x, stem, white);
         RECT t = { x - 1, y - 6, x + 3, y - 4 };
-        FillRect(dc, &t, white);
+        AFillRect(dc, x, t, white);
         RECT r = { x + 3, y - 5, x + 5, y };
-        FillRect(dc, &r, white);
+        AFillRect(dc, x, r, white);
         RECT b = { x - 1, y, x + 3, y + 2 };
-        FillRect(dc, &b, white);
+        AFillRect(dc, x, b, white);
     }
     DeleteObject(white);
 }
