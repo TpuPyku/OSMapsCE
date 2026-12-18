@@ -113,8 +113,8 @@ map for small zoom levels and the main roads graph for routes between regions. T
 when it is missing or out of date.
 
 There are regions of Russia, the CIS countries, Estonia, Latvia, Lithuania, Poland (by voivodeship), Germany (by state),
-Czechia, Slovakia and Hungary. Maps on our own server are rebuilt every week, the copy on Yandex Disk on the 1st and
-the 15th of the month.
+Czechia, Slovakia and Hungary. Maps are rebuilt every week, in Yandex's storage (Object Storage, reachable even with
+the mobile internet's white lists) and on our own server. Since 18.12.2026 there are no copies on Yandex Disk.
 
 ### Where the maps are
 
@@ -143,7 +143,8 @@ A region's row:
   (up to date);
 - the "СЕРВЕР" (Server) button: download the region from our server;
 - the "Я.ДИСК 05.11" button: download the copy from Yandex Disk, with the copy's date on the button. A clock sign on the
-  button means the copy is older than the build on the server. "Я.ДИСК —" means there is no copy on the disk.
+  button means the copy is older than the build on the server. "Я.ДИСК —" means there is no copy on the disk (since
+  18.12.2026 there are no copies on the disk).
 
 A region in the "есть новее" state downloads at once. For the others the button first asks "ТОЧНО?" (Sure?): press it
 again. While a region downloads, its button reads "ОТМЕНА" (Cancel). The line at the bottom shows how many megabytes
@@ -170,9 +171,9 @@ The `OSMCE-PC-Downloader` program for Windows writes regions to a flash drive or
    The "Все" (All), "Ничего" (None) and "Устаревшие" (Outdated) buttons tick regions in one go. "Поиск:" (Search)
    filters the regions by name.
 3. Write the maps in one of two ways:
-   - the button in a region's row: "⬇ скачать" (download, the "С сервера" (From the server) column) or "⬇ 05.11"
-     (the "С Я.Диска" (From Yandex Disk) column) downloads a ready-made archive. "⚠ старая" (old) means the copy on the
-     disk is older than the build on the server;
+   - the "⬇ скачать" (download) button in a region's row (the "Целиком" (Whole) column) downloads a ready-made
+     archive: from Yandex's storage, or from our own server when the storage cannot be reached. The list of regions
+     comes from the storage too, then from the server, then from GitHub;
    - "Собрать выбранные карты" (Build the chosen maps) builds the ticked regions on the computer: the graph and the
      search from the release, the map tiles from the latest Protomaps build. This takes longer.
 4. Put the drive into the device. The maps are in the `OSMapsData` folder in its root.
