@@ -386,30 +386,25 @@ static const RECT kMapsCtl[M_COUNT] = {
     { 8, 412, 80, 480 },                               // back to the settings
 };
 enum { kMapsRows = 6 };
-// a row's two buttons (the user 2026-11-12): from the maps' server (R_ROW0), from Yandex Disk (R_DISK0, its copy's date)
-// ... a row's title ticks it (R_SEL0); the bottom bar: the ticked ones' source (R_SRC) and one button for them (R_GETSEL)
-enum { R_ROW0, R_DISK0 = R_ROW0 + kMapsRows, R_SEL0 = R_DISK0 + kMapsRows, R_PREV = R_SEL0 + kMapsRows, R_NEXT, R_LIST,
-       R_BACK, R_SRC, R_GETSEL, R_COUNT };
+// a row's button (R_ROW0: the store, its mirror when it fails - Yandex Disk gone, the user 2026-12-18); a row's title
+// ticks it (R_SEL0); the bottom bar: one button for the ticked ones (R_GETSEL)
+enum { R_ROW0, R_SEL0 = R_ROW0 + kMapsRows, R_PREV = R_SEL0 + kMapsRows, R_NEXT, R_LIST, R_BACK, R_GETSEL, R_COUNT };
 static const RECT kRegCtl[R_COUNT] = {
-    { 452, 81, 600, 121 }, { 452, 131, 600, 171 }, { 452, 181, 600, 221 },   // the regions' buttons: the server
-    { 452, 231, 600, 271 }, { 452, 281, 600, 321 }, { 452, 331, 600, 371 },
-    { 608, 81, 760, 121 }, { 608, 131, 760, 171 }, { 608, 181, 760, 221 },   // ... the disk
-    { 608, 231, 760, 271 }, { 608, 281, 760, 321 }, { 608, 331, 760, 371 },
+    { 452, 81, 760, 121 }, { 452, 131, 760, 171 }, { 452, 181, 760, 221 },   // the regions' buttons
+    { 452, 231, 760, 271 }, { 452, 281, 760, 321 }, { 452, 331, 760, 371 },
     { 24, 76, 444, 126 }, { 24, 126, 444, 176 }, { 24, 176, 444, 226 },       // ... their titles: ticked
     { 24, 226, 444, 276 }, { 24, 276, 444, 326 }, { 24, 326, 444, 376 },
     { 300, 420, 348, 468 }, { 452, 420, 500, 468 },                           // the pages
     { 716, 416, 784, 468 },                                                   // the catalog again ("refresh")
     { 8, 412, 80, 480 },                                                      // back to the map's page
-    { 88, 416, 292, 468 },                                                    // the ticked ones' source
     { 508, 416, 708, 468 },                                                   // ... downloaded
 };
 enum { kSelMax = 256 };
 static bool s_mapsSel[kSelMax];   // the regions ticked (the catalog's order), downloaded by R_GETSEL
-static int  s_mapsSrc;            // ... from there (MAPS_SRC_*)
 static bool s_maps;            // the maps' screen over the settings
 static bool s_regions;         // ... its regions' page
 static int  s_mapsPressed = -1, s_mapsPage;
-static int  s_mapsConfirm = -1;   // the region whose button asks "ТОЧНО?" (* 2 + its source, MAPS_SRC_*)
+static int  s_mapsConfirm = -1;   // the region whose button asks "ТОЧНО?"
 
 // ---------------------------------------------------------------- view & tiles
 
@@ -1362,21 +1357,19 @@ static void OnSettingsCtl(int id)
     InvalidateRect(s_wnd, NULL, FALSE);
 }
 
-// A region's button (src: the server's, the disk's): its download stopped; a new or up-to-date one first asked
-// "ТОЧНО?" (confirm: the one asking before, region * 2 + source); the disk without a copy - nothing
-static void MapsTap(int i, int src, int confirm)
+// A region's button: its download stopped; a new or up-to-date one first asked "ТОЧНО?" (confirm: the one asking
+// before)
+static void MapsTap(int i, int confirm)
 {
     MapRegion m;
     if (!MapsAt(i, &m))
         return;
     if (MapsBusyRegion() == i)
         MapsCancel();
-    else if (src == MAPS_SRC_DISK && !m.diskKb)
-        return;
-    else if (MapState(m) != MAP_UPDATE && confirm != i * 2 + src)
-        s_mapsConfirm = i * 2 + src;
+    else if (MapState(m) != MAP_UPDATE && confirm != i)
+        s_mapsConfirm = i;
     else
-        MapsGetRegionFrom(i, src);
+        MapsGetRegion(i);
 }
 
 static void OnRegionsCtl(int id)
@@ -1388,18 +1381,16 @@ static void OnRegionsCtl(int id)
     case R_NEXT: if (s_mapsPage + 1 < pages) s_mapsPage++; break;
     case R_LIST: MapsList(); break;
     case R_BACK: s_regions = false; break;
-    case R_SRC:  s_mapsSrc = s_mapsSrc == MAPS_SRC_DISK ? MAPS_SRC_SERVER : MAPS_SRC_DISK; break;
-    case R_GETSEL: {   // the ticked ones in turn (those with a copy there); while it goes - stopped
+    case R_GETSEL: {   // the ticked ones in turn; while it goes - stopped
         if (MapsBusyRegion() >= 0) {
             MapsCancel();
             break;
         }
         int list[kSelMax], n = 0;
-        MapRegion m;
         for (int i = 0; i < MapsCount() && i < kSelMax; i++)
-            if (s_mapsSel[i] && MapsAt(i, &m) && (s_mapsSrc != MAPS_SRC_DISK || m.diskKb))
+            if (s_mapsSel[i])
                 list[n++] = i;
-        if (n && MapsGetRegions(list, n, s_mapsSrc))
+        if (n && MapsGetRegions(list, n))
             memset(s_mapsSel, 0, sizeof(s_mapsSel));
         break;
     }
@@ -1409,10 +1400,8 @@ static void OnRegionsCtl(int id)
             MapRegion m;
             if (i < kSelMax && MapsAt(i, &m))
                 s_mapsSel[i] = !s_mapsSel[i];
-        } else if (id >= R_DISK0)
-            MapsTap(s_mapsPage * kMapsRows + id - R_DISK0, MAPS_SRC_DISK, confirm);
-        else
-            MapsTap(s_mapsPage * kMapsRows + id - R_ROW0, MAPS_SRC_SERVER, confirm);
+        } else
+            MapsTap(s_mapsPage * kMapsRows + id - R_ROW0, confirm);
         break;
     }
 }
@@ -4353,30 +4342,16 @@ static void GlobeSign(HDC dc, int x, int y, int r, COLORREF c)
     DeleteObject(pen);
 }
 
-// A clock (the disk's copy older than the region's build: the user 2026-11-12) at (x, y), r
-static void OldSign(HDC dc, int x, int y, int r, COLORREF c)
-{
-    HPEN pen = CreatePen(PS_SOLID, 2, c);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Ellipse(dc, x - r, y - r, x + r + 1, y + r + 1);
-    POINT hands[3] = { { x, y - r + 3 }, { x, y }, { x + r - 3, y } };
-    Polyline(dc, hands, 3);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
-}
-
-// A region's row: its title (a globe before it when outside the former USSR), its size and state, two buttons -
-// from the maps' server and from the disk (its copy's date, a clock when older; none there - dimmed)
+// A region's row: its title (a globe before it when outside the former USSR), its size and state, its button
 static void MapsRow(HDC dc, int r, int i, const MapRegion& m)
 {
     static const wchar_t* kState[3] = { L"не найдена", L"есть новее", L"последняя версия" };
-    wchar_t t[96], sub[64], dl[32];
+    wchar_t t[96], sub[64];
     if (!MultiByteToWideChar(CP_UTF8, 0, m.title[0] ? m.title : m.name, -1, t, 96))
         t[0] = 0;
     t[95] = 0;
     int st = MapState(m);
-    int kb = m.fullKb ? m.fullKb : m.sizeKb;   // (whole from the disk: with its tiles)
+    int kb = m.fullKb ? m.fullKb : m.sizeKb;   // (whole: with its tiles)
     _snwprintf(sub, 64, Tr(L"%d,%d МБ · %s"), kb / 1024, kb % 1024 * 10 / 1024, kState[st]);
     sub[63] = 0;
     int y = kSetRow0 + r * kSetRowH, tx = m.foreign ? 92 : 64;
@@ -4401,26 +4376,12 @@ static void MapsRow(HDC dc, int r, int i, const MapRegion& m)
         FillRect(dc, &l, lb);
         DeleteObject(lb);
     }
-    for (int src = 0; src < 2; src++) {
-        const RECT& b = kRegCtl[(src ? R_DISK0 : R_ROW0) + r];
-        bool busy = MapsBusyRegion() == i && MapsBusySource() == src;
-        if (s_mapsConfirm == i * 2 + src) {
-            Tile(dc, b, kOrange, kOrange, 20);
-            Text(dc, s_fontLabel, kInk, b.left, b.top, b.right, b.bottom, DT_CENTER, L"ТОЧНО?");
-            continue;
-        }
-        if (src == MAPS_SRC_DISK && !m.diskKb && !busy) {   // (no copy on the disk)
-            Tile(dc, b, kInk, kInk, 20);
-            Text(dc, s_fontSmall, kTextDim, b.left, b.top, b.right, b.bottom, DT_CENTER, L"Я.ДИСК —");
-            continue;
-        }
-        if (src == MAPS_SRC_DISK)   // "Я.ДИСК 05.11"
-            _snwprintf(dl, 32, Tr(L"Я.ДИСК %.2S.%.2S"), m.diskDate + 8, m.diskDate + 5);
-        DrawCtl(dc, b, s_mapsPressed == (src ? R_DISK0 : R_ROW0) + r, src == MAPS_SRC_DISK ? s_fontSmall : s_fontLabel,
-                busy ? L"ОТМЕНА" : src == MAPS_SRC_DISK ? dl : L"СЕРВЕР");
-        if (src == MAPS_SRC_DISK && MapsDiskOld(m) && !busy)
-            OldSign(dc, b.left + 14, (b.top + b.bottom) / 2, 8, kOrange);
-    }
+    const RECT& b = kRegCtl[R_ROW0 + r];
+    if (s_mapsConfirm == i) {
+        Tile(dc, b, kOrange, kOrange, 20);
+        Text(dc, s_fontLabel, kInk, b.left, b.top, b.right, b.bottom, DT_CENTER, L"ТОЧНО?");
+    } else
+        DrawCtl(dc, b, s_mapsPressed == R_ROW0 + r, s_fontLabel, MapsBusyRegion() == i ? L"ОТМЕНА" : L"СКАЧАТЬ");
 }
 
 // A circle's arc round the button's middle, radius 11, clockwise from a0 degrees by step - 13 points (CE's GDI has no
@@ -4540,7 +4501,6 @@ static void DrawRegions(HDC dc)
     int ticked = 0;
     for (int i = 0; i < n && i < kSelMax; i++)
         ticked += s_mapsSel[i] ? 1 : 0;
-    DrawCtl(dc, kRegCtl[R_SRC], s_mapsPressed == R_SRC, s_fontLabel, s_mapsSrc == MAPS_SRC_DISK ? L"ИЗ: Я.ДИСК" : L"ИЗ: СЕРВЕР");
     if (MapsBusyRegion() >= 0)
         wcscpy(s, L"ОТМЕНА");
     else

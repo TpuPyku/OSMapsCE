@@ -165,19 +165,20 @@ static char* s_zip;
 static int   s_zipLen, s_asked, s_failOnce, s_cancelNow, s_seen;
 // the storage's signed links: s_expireAt - after that many range answers every link given so far expires (403)
 static int   s_stored, s_expireAt, s_sigFloor;
-// Yandex Disk (the user 2026-10-30: the regions whole there): s_withDisk - the catalog tells its folder, zz whole and
-// the overview; its API answers a public file's link (dl.example), which serves full.zip / overview.zip in ranges
+// The regions whole (the user 2026-10-30: GitHub's downloads slow): s_whole - the catalog tells the store's folder
+// (files.example: the bucket's, 2026-12-16) and its mirror (mirror.example: the own server's, 2026-12-18), zz whole
+// and the overview in both; full.zip / overview.zip served in ranges; s_storeDown - the store out of reach
 static char* s_full;
 static char* s_ov;
-static int   s_fullLen, s_ovLen, s_withDisk, s_apiFail, s_ovAsks, s_catFails;
-static char  s_apiQuery[512];
+static int   s_fullLen, s_ovLen, s_whole, s_storeDown, s_ovAsks, s_catFails;
+static char  s_mirrorAsked[1024];   // the mirror's paths asked
 // the catalog on the maps' own server first (the user 2026-11-22: GitHub's storage out of reach by TLS 1.2 at some of
 // its addresses): s_srvCat 0 - no answer, 1 - a catalog of three regions, 2 - 404 (not put there yet); s_ghCat - GitHub
 // asked for the catalog
 static int   s_srvCat, s_ghCat;
 static int   s_bucketCat, s_srvAsked;   // the bucket in Yandex Object Storage before both (2026-12-16): 1 - four regions;
                                         // s_srvAsked - the own server asked for the catalog
-static char  s_filesAsked[1024];   // the own server's paths asked (s_withDisk 2: the catalog tells it, 2026-11-09)
+static char  s_filesAsked[1024];   // the store's paths asked
 
 static char* FileBytes(const wchar_t* name, int* len)   // a file of obj\test (malloc)
 {
@@ -221,23 +222,19 @@ static int Ranged(const char* data, int n, const HttpExtra* x, unsigned char** b
     return NET_OK;
 }
 
-static int DiskGet(const char* host, const char* path, unsigned char** body, int* len, int* status,
-                   const HttpExtra* x)
+// The store or its mirror: the paths asked noted, the archives (an overview's download counted) in ranges
+static int WholeGet(const char* host, const char* path, unsigned char** body, int* len, int* status,
+                    const HttpExtra* x)
 {
-    if (!strcmp(host, "cloud-api.yandex.net")) {
-        strncpy(s_apiQuery, path, sizeof(s_apiQuery) - 1);
-        s_ovAsks += strstr(path, "overview.zip") != NULL;
-        if (s_apiFail || strstr(path, "yy.zip")) {   // (yy: not there whole)
-            *status = 404;
-            return NET_OK;
-        }
-        return Body(strstr(path, "overview.zip") ? "{\"href\":\"https:\\/\\/dl.example\\/ov?sig=1\"}"
-                                                 : "{\"href\":\"https:\\/\\/dl.example\\/full?sig=1\"}", body, len, status);
-    }
-    if (!x->headers)
+    bool mirror = !strcmp(host, "mirror.example");
+    char* asked = mirror ? s_mirrorAsked : s_filesAsked;
+    strncpy(asked + strlen(asked), path, sizeof(s_filesAsked) - strlen(asked) - 1);
+    if (!x->headers || (s_storeDown && !mirror))
         return NET_TIMEOUT;
-    return strstr(path, "/ov") ? Ranged(s_ov, s_ovLen, x, body, len, status)
-                               : Ranged(s_full, s_fullLen, x, body, len, status);
+    bool ov = strstr(path, "/maps/overview.zip") != NULL;
+    s_ovAsks += ov && strstr(x->headers, "bytes=0-");
+    return ov ? Ranged(s_ov, s_ovLen, x, body, len, status)
+         : strstr(path, "/maps/zz.zip") ? Ranged(s_full, s_fullLen, x, body, len, status) : (*status = 404, NET_OK);
 }
 
 static int FakeGet(const char* host, bool, const char* path, unsigned char** body, int* len, int* status,
@@ -267,42 +264,25 @@ static int FakeGet(const char* host, bool, const char* path, unsigned char** bod
         static const char* kCat = "{\"regions\":[{\"name\":\"tiny\",\"title\":\"T\",\"date\":\"2026-10-20\",\"zip\":"
                                   "\"tiny.zip\",\"size\":10},{\"name\":\"zz\",\"title\":\"Z\",\"date\":\"2026-10-29\","
                                   "\"zip\":\"zz.zip\",\"size\":2048}]}";
-        static const char* kDiskCat = "{\"disk\":\"https://disk.example/d/x y\",\"overview\":{\"zip\":\"overview.zip\","
-                                      "\"size\":2048,\"date\":\"2026-10-30\"},\"regions\":[{\"name\":\"yy\",\"title\":\"Y\",\"date\":\"2026-10-29\","
-                                      "\"zip\":\"yy.zip\",\"size\":2048},{\"name\":\"zz\",\"title\":\"Z\",\"date\":\"2026-10-30\","
-                                      "\"zip\":\"zz.zip\",\"size\":2048,\"full\":{\"zip\":\"zz.zip\",\"size\":300000}}]}";
-        static const char* kFilesCat = "{\"files\":\"http://files.example/maps/\",\"disk\":\"https://disk.example/d/x\","
-                                       "\"overview\":{\"zip\":\"overview.zip\",\"size\":2048,\"date\":\"2026-10-30\",\"files\":true},"
-                                       "\"regions\":[{\"name\":\"yy\",\"title\":\"Y\",\"date\":\"2026-10-29\",\"zip\":\"yy.zip\","
-                                       "\"size\":2048,\"full\":{\"zip\":\"yy.zip\",\"size\":300000}},{\"name\":\"zz\",\"title\":"
-                                       "\"Z\",\"date\":\"2026-11-09\",\"zip\":\"zz.zip\",\"size\":2048,\"full\":{\"zip\":"
-                                       "\"zz.zip\",\"size\":300000,\"files\": true}}]}";
-        static char noDisk[1024];   // s_withDisk 3: the own server alone, no disk's link
-        strcpy(noDisk, kFilesCat);
-        memcpy(strstr(noDisk, "\"disk\""), "\"xxxx\"", 6);
-        // 4: the disk's copies of zz and of the overview (the scheduled run's); 5: of zz only; 6: the server's overview
-        // without its size
-        static const char* kCopies = "{\"disk\":\"https://disk.example/d/x y\",\"overview\":{\"zip\":\"overview.zip\","
-                                     "\"size\":2048,\"date\":\"2026-10-30\",\"disk\":{\"size\":2048,\"date\":\"2026-10-30\"}},"
-                                     "\"regions\":[{\"name\":\"yy\",\"title\":\"Y\",\"date\":\"2026-10-29\",\"zip\":\"yy.zip\","
-                                     "\"size\":2048},{\"name\":\"zz\",\"title\":\"Z\",\"date\":\"2026-10-30\",\"zip\":\"zz.zip\","
-                                     "\"size\":2048,\"full\":{\"zip\":\"zz.zip\",\"size\":300000},\"disk\":{\"size\":300000,"
-                                     "\"date\":\"2026-10-30\"}}]}";
-        static char zzOnly[1024], noSize[1024];
-        strcpy(zzOnly, kCopies);
-        memcpy(strstr(zzOnly, "\"disk\":{\"size\":2048"), "\"dosk\"", 6);
-        strcpy(noSize, kFilesCat);
-        memcpy(strstr(noSize, "\"size\":2048,\"date\":\"2026-10-30\",\"files\""), "\"sizz\"", 6);
-        const char* cats[] = { kCat, kDiskCat, kFilesCat, noDisk, kCopies, zzOnly, noSize };
-        return Body(cats[s_withDisk], body, len, status);
+        // 1: the store and its mirror (an old catalog's Yandex Disk keys in it, ignored); yy whole but not in the store
+        static const char* kWhole = "{\"files\":\"https://files.example/maps/\",\"mirror\":\"http://mirror.example/maps/\","
+                                    "\"disk\":\"https://disk.example/d/x\",\"overview\":{\"zip\":\"overview.zip\",\"size\":2048,"
+                                    "\"date\":\"2026-10-30\",\"files\":true,\"mirror\":true},\"regions\":[{\"name\":\"yy\","
+                                    "\"title\":\"Y\",\"date\":\"2026-10-29\",\"zip\":\"yy.zip\",\"size\":2048,\"full\":{\"zip\":"
+                                    "\"yy.zip\",\"size\":300000}},{\"name\":\"zz\",\"title\":\"Z\",\"date\":\"2026-10-30\",\"zip\":"
+                                    "\"zz.zip\",\"size\":2048,\"full\":{\"zip\":\"zz.zip\",\"size\":300000,\"files\":true,"
+                                    "\"mirror\":true},\"disk\":{\"size\":300000,\"date\":\"2026-10-30\"}}]}";
+        // 2: the overview not on the mirror; 3: zz not on it; 4: no mirror; 5: the overview without its size, 6: its date
+        static const char* const kOff[5] = { "\"mirror\":true}", "\"mirror\":true},\"disk", "\"mirror\":\"",
+                                             "\"size\":2048,\"date", "\"date\":\"2026-10-30\",\"files" };
+        static char cat[1024];
+        strcpy(cat, kWhole);
+        if (s_whole >= 2)
+            memcpy(strstr(cat, kOff[s_whole - 2]), "\"xxxx", 5);
+        return Body(s_whole ? cat : kCat, body, len, status);
     }
-    if (s_withDisk >= 2 && !strcmp(host, "files.example")) {   // the own server: its files straight, in ranges
-        strncpy(s_filesAsked + strlen(s_filesAsked), path, sizeof(s_filesAsked) - strlen(s_filesAsked) - 1);
-        return !x->headers ? NET_TIMEOUT : strstr(path, "/maps/overview.zip") ? Ranged(s_ov, s_ovLen, x, body, len, status)
-               : strstr(path, "/maps/zz.zip") ? Ranged(s_full, s_fullLen, x, body, len, status) : (*status = 404, NET_OK);
-    }
-    if (s_withDisk && (!strcmp(host, "cloud-api.yandex.net") || !strcmp(host, "dl.example")))
-        return DiskGet(host, path, body, len, status, x);
+    if (s_whole && (!strcmp(host, "files.example") || !strcmp(host, "mirror.example")))
+        return WholeGet(host, path, body, len, status, x);
     if (!strcmp(host, "github.com")) {
         *status = 302;
         _snprintf(x->location, x->locCap, "https://store.example/f%s?sig=%d", strrchr(path, '/'), s_asked);
@@ -420,70 +400,49 @@ static void RemoveLastRun()   // what the checks write (the zip's and the downlo
     }
 }
 
-// The maps' own server (the user 2026-11-09: Yandex Disk's upload limit ran out): the catalog's "files" folder - the
-// archives put there ("files" in their entry) by their links straight, the overview too; one not rebuilt since: the
-// disk's still
-static void FilesChecks(const wchar_t* zz, const wchar_t* yy, const wchar_t* ov)
+// The store out of reach (the user 2026-12-18: Yandex Disk gone, the own server the bucket's mirror): the archives
+// whole from the mirror - only those marked there, and only when the catalog tells one
+static void MirrorChecks(const wchar_t* zz, const wchar_t* ov)
 {
-    s_withDisk = 2;
-    s_apiQuery[0] = s_filesAsked[0] = 0;
-    s_ovAsks = 0;
-    Check(MapsList() && WaitMaps() && MapsCount() == 2, "files: the catalog", NULL);
-    Check(MapsGetRegion(1) && WaitMaps() && FileIs(L"OSMapsData\\zz\\search.idx", "IDXIDXIDXIDXIDXIDXIDXIDXIDXIDX", 30)
-          && strstr(s_filesAsked, "/maps/zz.zip") && strstr(s_filesAsked, "/maps/overview.zip") && !s_ovAsks,
-          "files: the region whole and the overview straight from the server, not the disk", s_filesAsked);
-    Remove(zz);
-    Remove(ov);
-    MapsGetRegion(0);
-    WaitMaps();
-    Check(strstr(s_apiQuery, "yy.zip") && !strstr(s_filesAsked, "yy.zip"),
-          "files: a region not put there - asked of the disk", s_apiQuery);
-    Remove(yy);
-    Remove(ov);
-    s_withDisk = 3;
-    s_apiQuery[0] = 0;
-    Check(MapsList() && WaitMaps() && MapsGetRegion(0) && WaitMaps() && !s_apiQuery[0] &&
-          FileIs(L"OSMapsData\\yy\\search.idx", "IDXIDXIDXIDXIDXIDXIDXIDXIDXIDX", 30),
-          "files: a region not put there, no disk - its graph and search from the release", s_apiQuery);
-    Remove(yy);
-    Remove(ov);
-}
-
-// The overview with a region from the disk (the user 2026-11-12: two sources) - only from where it has a copy; from the
-// server - only with its size
-static void OverviewSourceChecks(const wchar_t* zz, const wchar_t* ov)
-{
-    for (int k = 4; k <= 5; k++) {
-        s_withDisk = k;
-        s_ovAsks = 0;
+    static const char* const kWhat[4] = { "mirror: the store out of reach - the region and the overview from the mirror",
+                                          "mirror: the overview not there - the region alone from it",
+                                          "mirror: the region not there - not asked, not written",
+                                          "mirror: the catalog tells none - not asked, not written" };
+    MapRegion m;
+    s_storeDown = 1;
+    for (int k = 1; k <= 4; k++) {
+        s_whole = k;
+        s_mirrorAsked[0] = 0;
         Remove(zz);
         Remove(ov);
-        Check(MapsList() && WaitMaps() && MapsGetRegionFrom(1, MAPS_SRC_DISK) && WaitMaps() &&
-              FileIs(L"OSMapsData\\zz\\search.idx", "IDXIDXIDXIDXIDXIDXIDXIDXIDXIDX", 30) && s_ovAsks == (k == 4 ? 1 : 0),
-              k == 4 ? "overview: a region from the disk - its overview too, from there"
-                     : "overview: no copy of it on the disk - not asked there", NULL);
+        bool got = MapsList() && WaitMaps() && MapsGetRegion(1) && WaitMaps() && MapsAt(1, &m) && MapState(m) == MAP_OK;
+        bool zip = strstr(s_mirrorAsked, "/maps/zz.zip") != NULL, pack = strstr(s_mirrorAsked, "/maps/overview.zip") != NULL;
+        Check(k <= 2 ? got && zip && pack == (k == 1) : !got && !s_mirrorAsked[0], kWhat[k - 1], s_mirrorAsked);
     }
-    s_withDisk = 6;
-    s_filesAsked[0] = 0;
-    Remove(zz);
-    Remove(ov);
-    Check(MapsList() && WaitMaps() && MapsGetRegion(1) && WaitMaps() && strstr(s_filesAsked, "/maps/zz.zip") &&
-          !strstr(s_filesAsked, "/maps/overview.zip"), "overview: on the server, its size not told - not asked", s_filesAsked);
+    s_storeDown = 0;
+    for (s_whole = 5; s_whole <= 6; s_whole++) {
+        s_filesAsked[0] = 0;
+        Remove(zz);
+        Remove(ov);
+        Check(MapsList() && WaitMaps() && MapsGetRegion(1) && WaitMaps() && strstr(s_filesAsked, "/maps/zz.zip") &&
+              !strstr(s_filesAsked, "/maps/overview.zip"), s_whole == 5 ? "overview: in the store, its size not told - "
+              "not asked" : "overview: its build's date not told (an old catalog) - not asked", s_filesAsked);
+    }
     Remove(zz);
     Remove(ov);
 }
 
-// The region whole from Yandex Disk (the user 2026-10-30: GitHub's downloads slow): the catalog's folder - a public
-// file's link asked of the disk's API (public_key and path encoded), the zip in ranges, its big files stored - unpacked
-// piece by piece (tiles.vtp over a few pieces); the overview after it when the card has none
-static void DiskChecks()
+// The region whole from the store (the user 2026-10-30: GitHub's downloads slow; the catalog's "files" folder - the
+// bucket since 2026-12-16): the zip in ranges, its big files stored - unpacked piece by piece (tiles.vtp over a few
+// pieces); the overview after it when the card has none
+static void WholeChecks()
 {
     s_full = FileBytes(L"..\\full.zip", &s_fullLen);
     s_ov = FileBytes(L"..\\overview.zip", &s_ovLen);
-    s_withDisk = 1;
+    s_whole = 1;
     MapRegion m;
     Check(MapsList() && WaitMaps() && MapsCount() == 2 && MapsAt(1, &m) && m.fullKb == 292,
-          "disk: the catalog's region whole, its size", NULL);
+          "whole: the catalog's region whole, its size", NULL);
     wchar_t zz[MAX_PATH], ov[MAX_PATH], yy[MAX_PATH];
     PathInDir(zz, L"OSMapsData\\zz");
     Remove(zz);
@@ -493,9 +452,10 @@ static void DiskChecks()
     PathInDir(oldGraph, L"OSMapsData\\trunk\\trunk.grf");
     HANDLE og = CreateFile(oldGraph, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     CloseHandle(og);
-    Check(MapsGetRegion(1) && WaitMaps() && MapsAt(1, &m) && MapState(m) == MAP_OK, "disk: the region downloaded", NULL);
-    Check(strstr(s_apiQuery, "/v1/disk/public/resources/download?public_key=https%3A%2F%2Fdisk.example%2Fd%2Fx%20y") &&
-          strstr(s_apiQuery, "&path=%2Foverview.zip"), "disk: the link asked of its API, encoded", s_apiQuery);
+    s_filesAsked[0] = s_mirrorAsked[0] = 0;
+    Check(MapsGetRegion(1) && WaitMaps() && MapsAt(1, &m) && MapState(m) == MAP_OK, "whole: the region downloaded", NULL);
+    Check(strstr(s_filesAsked, "/maps/zz.zip") && strstr(s_filesAsked, "/maps/overview.zip") && !s_mirrorAsked[0],
+          "whole: the region and the overview from the store, the mirror not asked", s_filesAsked);
     int n = 0;
     char* tiles = FileBytes(L"OSMapsData\\zz\\tiles.vtp", &n);
     bool same = n == 251000;
@@ -503,16 +463,16 @@ static void DiskChecks()
         same = (unsigned char)tiles[i] == i % 251;
     free(tiles);
     Check(same && FileIs(L"OSMapsData\\zz\\search.idx", "IDXIDXIDXIDXIDXIDXIDXIDXIDXIDX", 30),
-          "disk: the region whole - its tiles too, unpacked piece by piece", NULL);
-    Check(FileIs(L"OSMapsData\\zz\\parking.lay", "PARKPARKPARK", 12), "disk: Moscow's park lines come with its region", NULL);
+          "whole: the region whole - its tiles too, unpacked piece by piece", NULL);
+    Check(FileIs(L"OSMapsData\\zz\\parking.lay", "PARKPARKPARK", 12), "whole: Moscow's park lines come with its region", NULL);
     char* ovb = FileBytes(L"OSMapsData\\overview\\overview.vtp", &n);
-    Check(n == 800 && !memcmp(ovb, "OVERVIEW", 8), "disk: the overview after it", NULL);
+    Check(n == 800 && !memcmp(ovb, "OVERVIEW", 8), "whole: the overview after it", NULL);
     free(ovb);
     char* grf = FileBytes(L"OSMapsData\\overview\\trunk.grf", &n);
-    Check(n == 400 && !memcmp(grf, "OSMG", 4), "disk: the trunk roads in the same pack", NULL);
+    Check(n == 400 && !memcmp(grf, "OSMG", 4), "whole: the trunk roads in the same pack", NULL);
     free(grf);
-    Check(GetFileAttributes(oldTrunk) == 0xFFFFFFFF, "disk: the trunk roads' old folder gone", NULL);
-    Check(s_ovAsks == 1, "disk: one archive for both", NULL);
+    Check(GetFileAttributes(oldTrunk) == 0xFFFFFFFF, "whole: the trunk roads' old folder gone", NULL);
+    Check(s_ovAsks == 1, "whole: one archive for both", NULL);
     wchar_t tdate[MAX_PATH];
     PathInDir(tdate, L"..\\OSMapsData\\trunk\\region.txt");   // (the test's own graph found first: of that build too)
     HANDLE h = CreateFile(tdate, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
@@ -520,7 +480,7 @@ static void DiskChecks()
     WriteFile(h, "name=trunk\ndate=2026-10-30\n", 27, &put, NULL);
     CloseHandle(h);
     Remove(zz);
-    Check(MapsGetRegion(1) && WaitMaps() && s_ovAsks == 1, "disk: the pack there, of the catalog's build - not asked again", NULL);
+    Check(MapsGetRegion(1) && WaitMaps() && s_ovAsks == 1, "whole: the pack there, of the catalog's build - not asked again", NULL);
     h = CreateFile(tdate, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     WriteFile(h, "name=trunk\ndate=2026-10-01\n", 27, &put, NULL);
     CloseHandle(h);
@@ -530,28 +490,21 @@ static void DiskChecks()
     WriteFile(h, "name=overview\ndate=2026-10-01\n", 30, &put, NULL);
     CloseHandle(h);
     Remove(zz);
-    Check(MapsGetRegion(1) && WaitMaps() && s_ovAsks == 2, "disk: the graph of another build - the pack downloaded again", NULL);
+    Check(MapsGetRegion(1) && WaitMaps() && s_ovAsks == 2, "whole: the graph of another build - the pack downloaded again", NULL);
     DeleteFile(tdate);
     PathInDir(yy, L"OSMapsData\\yy");
     Remove(yy);
-    Check(MapsGetRegion(0) && WaitMaps() && FileIs(L"OSMapsData\\yy\\search.idx", "IDXIDXIDXIDXIDXIDXIDXIDXIDXIDX", 30),
-          "disk: a region not there whole - its graph and search from the release", NULL);
+    s_filesAsked[0] = 0;
+    Check(MapsGetRegion(0) && WaitMaps() && FileIs(L"OSMapsData\\yy\\search.idx", "IDXIDXIDXIDXIDXIDXIDXIDXIDXIDX", 30) &&
+          !strstr(s_filesAsked, "yy.zip"), "whole: a region not in the store - its graph and search from the release",
+          s_filesAsked);
     Remove(yy);
-    Remove(zz);
-    s_apiFail = 1;
-    MapsAt(1, &m);
-    Check(MapsGetRegion(1) && WaitMaps() && MapsAt(1, &m) && MapState(m) == MAP_NEW,
-          "disk: no link from its API - not written", NULL);
-    s_apiFail = 0;
-    Remove(zz);
     PathInDir(ov, L"OSMapsData\\overview");
-    Remove(ov);
-    FilesChecks(zz, yy, ov);
-    OverviewSourceChecks(zz, ov);
-    s_withDisk = 0;
+    MirrorChecks(zz, ov);
+    s_whole = 0;
     free(s_full);
     free(s_ov);
-    Check(MapsList() && WaitMaps() && MapsCount() == 2, "disk: (the catalog as before)", NULL);
+    Check(MapsList() && WaitMaps() && MapsCount() == 2, "whole: (the catalog as before)", NULL);
 }
 
 static void DownloadChecks()
@@ -605,7 +558,7 @@ static void DownloadChecks()
     Check(GetFileAttributes(left) == 0xFFFFFFFF, "download: the zip removed after", NULL);
 
     // the job, as the screen starts it: the catalog, then a region (into the program's OSMapsData here - no card),
-    // no pack after it: this catalog has no disk
+    // no pack after it: this catalog has no store
     Check(MapsBusyRegion() == -1, "job: no region downloaded before any", NULL);
     s_catFails = 2;
     Check(MapsList() && WaitMaps() && MapsCount() == 2, "job: the catalog loaded (the link lost twice: asked again)", NULL);
@@ -648,9 +601,9 @@ static void DownloadChecks()
     PathInDir(zzDir, L"OSMapsData\\zz");
     Remove(zzDir);
     int both[2] = { 1, 1 }, bad[2] = { 1, 5 };   // (tiny: the card's own - its download would change the next checks)
-    Check(!MapsGetRegions(bad, 2, MAPS_SRC_SERVER) && !MapsGetRegions(both, 0, MAPS_SRC_SERVER),
+    Check(!MapsGetRegions(bad, 2) && !MapsGetRegions(both, 0),
           "job: a list with no such region, an empty one - not started", NULL);
-    Check(MapsGetRegions(both, 2, MAPS_SRC_SERVER) && WaitMaps() && MapsAt(1, &m) && MapState(m) == MAP_OK &&
+    Check(MapsGetRegions(both, 2) && WaitMaps() && MapsAt(1, &m) && MapState(m) == MAP_OK &&
           MapsBusyRegion() == -1, "job: two in turn, there after",
           NULL);
 
@@ -666,7 +619,7 @@ static void DownloadChecks()
     s_cancelNow = 0;
     Check(MapsGetRegion(1) && WaitMaps() && MapsAt(1, &m) && MapState(m) == MAP_OK, "cancel: the next one goes on",
           NULL);
-    DiskChecks();
+    WholeChecks();
     MapsSetGet(NULL, 0);
     free(s_zip);
 
@@ -807,11 +760,11 @@ static void MapsChecks()
           !strcmp(r[1].name, "zz") && r[1].sizeKb == 0, "maps: the catalog read", NULL);
     Check(MapsCatalog(kCat, r, 1) == 1 && MapsCatalog("{}", r, 4) == 0 && MapsCatalog("garbage", r, 4) == 0,
           "maps: the catalog bounded, nothing from a bad one", NULL);
-    Check(!r[0].diskKb && !r[0].diskDate[0] && !r[0].foreign, "maps: no disk copy, not far - as an old catalog", NULL);
+    Check(!r[0].files && !r[0].mirror && !r[0].foreign, "maps: not whole, not far - as an old catalog", NULL);
     static const char* kFar = "{\"regions\":[{\"name\":\"bayern\",\"zip\":\"bayern.zip\",\"far\":true,"
-                              "\"disk\":{\"size\":3072,\"date\":\"2026-11-05\"}}]}";
-    Check(MapsCatalog(kFar, r, 4) == 1 && r[0].foreign && r[0].diskKb == 3 && !strcmp(r[0].diskDate, "2026-11-05"),
-          "maps: a far region, its disk copy's size and date", NULL);
+                              "\"full\":{\"zip\":\"bayern.zip\",\"size\":3072,\"files\":true,\"mirror\":true}}]}";
+    Check(MapsCatalog(kFar, r, 4) == 1 && r[0].foreign && r[0].fullKb == 3 && r[0].files && r[0].mirror,
+          "maps: a far region, whole in the store and on its mirror", NULL);
     MapRegion a, b;
     memset(&a, 0, sizeof(a));
     memset(&b, 0, sizeof(b));
@@ -821,13 +774,6 @@ static void MapsChecks()
     Check(MapsOrder(&a, &b) < 0 && MapsOrder(&b, &a) > 0, "maps: the far ones last", NULL);
     b.foreign = false;
     Check(MapsOrder(&a, &b) > 0, "maps: by the title otherwise", NULL);
-    strcpy(a.date, "2026-11-11");
-    strcpy(a.diskDate, "2026-11-05");
-    Check(MapsDiskOld(a), "maps: the disk's copy older than the region's build - told old", NULL);
-    strcpy(a.diskDate, "2026-11-11");
-    Check(!MapsDiskOld(a), "maps: the same day - not old", NULL);
-    a.diskDate[0] = 0;
-    Check(!MapsDiskOld(a), "maps: no disk copy - not old", NULL);
     n = MapsCatalog(kCat, r, 4);
     MapsHave(r, n);   // tiny on the card (region.txt 2026-10-20), zz not
     Check(!strcmp(r[0].have, "2026-10-20") && !r[1].have[0], "maps: the card's dates", NULL);

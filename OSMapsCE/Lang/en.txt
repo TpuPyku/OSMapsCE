@@ -124,11 +124,6 @@ GPS не найден на COM1…COM9	No GPS found on COM1…COM9
 маршрут и поиск без интернета	routes and search without internet
 СКАЧАТЬ	DOWNLOAD MAPS
 СКАЧАТЬ (%d)	DOWNLOAD (%d)
-СЕРВЕР	SERVER
-Я.ДИСК —	YA.DISK —
-Я.ДИСК %.2S.%.2S	YA.DISK %.2S.%.2S
-ИЗ: СЕРВЕР	FROM: SERVER
-ИЗ: Я.ДИСК	FROM: YA.DISK
 %d м	%d m
 %d,%d км	%d.%d km
 %d км	%d km

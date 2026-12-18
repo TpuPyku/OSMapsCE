@@ -141,10 +141,8 @@ A region's row:
 - a globe sign before the title: a region outside the former USSR. These regions are at the end of the list;
 - the size and the state: "не найдена" (not on the device), "есть новее" (update available) or "последняя версия"
   (up to date);
-- the "СЕРВЕР" (Server) button: download the region from our server;
-- the "Я.ДИСК 05.11" button: download the copy from Yandex Disk, with the copy's date on the button. A clock sign on the
-  button means the copy is older than the build on the server. "Я.ДИСК —" means there is no copy on the disk (since
-  18.12.2026 there are no copies on the disk).
+- the "СКАЧАТЬ" (Download) button: download the region from Yandex's storage. If the storage is out of reach, the app
+  downloads the same region from our own server by itself.
 
 A region in the "есть новее" state downloads at once. For the others the button first asks "ТОЧНО?" (Sure?): press it
 again. While a region downloads, its button reads "ОТМЕНА" (Cancel). The line at the bottom shows how many megabytes
@@ -154,7 +152,6 @@ have arrived, and at the end "записана" (saved), "загрузка ос�
 The bottom bar of the screen:
 
 - the round "back" button on the left;
-- "ИЗ: СЕРВЕР" / "ИЗ: Я.ДИСК" (From: server / From: Yandex Disk): where to download the ticked regions from;
 - ‹ › and the page number;
 - "СКАЧАТЬ (N)" (Download (N)): download the ticked regions one after another. While a download goes on, the button
   reads "ОТМЕНА";

@@ -188,14 +188,12 @@ enum { MAP_NEW, MAP_UPDATE, MAP_OK };
 struct MapRegion {
     char name[48], title[96], date[12], zip[64], have[12];   // title: UTF-8; have: the card's date, "" none
     int  sizeKb;
-    int  fullKb;   // the region whole (its tiles too) on the catalog's Yandex Disk; 0 none
-    bool files;    // ... on the catalog's own server instead ("files" in its entry, 2026-11-09)
-    int  diskKb;   // its copy on the catalog's Yandex Disk (2026-11-12: two sources - "disk" {size, date}); 0 none
-    char diskDate[12];   // ... uploaded that day (the disk: only the schedule's runs - older than date maybe)
+    int  fullKb;   // the region whole (its tiles too); 0 none
+    bool files;    // ... in the catalog's store ("files" in its entry: the bucket, 2026-12-16)
+    bool mirror;   // ... on the store's mirror too (the own server, plain HTTP: tried when the store fails, 2026-12-18)
     bool foreign;  // outside the former USSR: the list's end, a globe by its title
 };
 int  MapsOrder(const void* a, const void* b);   // the list's order: the foreign ones (far in the catalog) last, by the title
-bool MapsDiskOld(const MapRegion& r);           // its disk copy older than the region's build
 int  MapsCatalog(const char* json, MapRegion* out, int cap);
 void MapsHave(MapRegion* r, int n);
 int  MapState(const MapRegion& r);
@@ -210,11 +208,8 @@ bool MapsInstall(const char* url, const wchar_t* data, const char* name, int kin
 enum { MAPS_IDLE, MAPS_BUSY };
 bool MapsList();                 // the release's catalog, on a thread (false: busy)
 bool MapsGetRegion(int i);       // the catalog's region i (and the trunk roads when none), on a thread
-enum { MAPS_SRC_SERVER, MAPS_SRC_DISK };   // where from: the maps' own server (else GitHub), Yandex Disk
-bool MapsGetRegionFrom(int i, int src);   // ... from there (its overview's pack too)
-int  MapsBusySource();            // ... the one being downloaded's
-bool MapsGetRegions(const int* list, int n, int src);   // several (ticked: the user 2026-11-12), in turn; false - busy,
-                                                         // none or one not in the catalog
+bool MapsGetRegions(const int* list, int n);   // several (ticked: the user 2026-11-12), in turn; false - busy, none or
+                                               // one not in the catalog
 int  MapsCount();
 bool MapsAt(int i, MapRegion* out);
 int  MapsJob(wchar_t* text, int cap, int* gotKb, int* totalKb);   // MAPS_BUSY / MAPS_IDLE, its line, progress
