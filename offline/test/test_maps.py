@@ -76,26 +76,26 @@ class Maps(unittest.TestCase):
             z.extract('tiles.vtp', self.tmp)
         _, _, tiles = pack_tiles(os.path.join(self.tmp, 'tiles.vtp'))
         self.assertEqual(sorted(tiles), [(0, 0, 0), (14, 10467, 5336)])         # the region's tiles
-        self.assertEqual(got['full'], {'zip': 'tiny.zip', 'size': len(up[0][1]), 'tiles': '20261030'})
+        self.assertEqual(got['full'], {'zip': 'tiny.zip', 'size': len(up[0][1]), 'tiles': '20261030', 'files': True})
         self.assertEqual(json.loads(read(os.path.join(self.dist, 'tiny.json'))), got)
         self.assertEqual(sorted(os.listdir(self.dist)), ['tiny.json', 'tiny.zip'])   # (the full zip not in dist)
 
     def test_release_disk_catalog(self):
-        """The publish job: the overview whole too (overview.zip), the folder public - the catalog tells its link and
-        the overview; a run without the disk keeps the previous catalog's."""
+        """The publish job: the overview whole too (overview.zip) into the store - the catalog tells its folder
+        ("files") and the overview; the catalog itself up there too; a run without the store keeps the previous
+        catalog's."""
         os.makedirs(self.dist)
         cat = {'regions': [{'name': 'tiny', 'bbox': [49.9, 52.9, 50.1, 53.1]}]}
         with open(os.path.join(self.dist, 'catalog.json'), 'w', encoding='utf-8') as f:
             json.dump(cat, f)
         up = []
-        disk = type('D', (), {'KEY': 'disk', 'upload': lambda self, path, file: up.append((path, read(file))),
-                              'publish': lambda self, path: up.append(('publish', path)) or 'https://disk.example/d/x'})()
+        disk = type('D', (), {'KEY': 'files', 'upload': lambda self, path, file: up.append((path, read(file))),
+                              'publish': lambda self, path: up.append(('publish', path)) or 'https://b.example/maps/'})()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w') as z:
             z.writestr('trunk.grf', b'OSMG' * 100)
             z.writestr('region.txt', 'name=trunk\ndate=2026-10-31\n')
-        with unittest.mock.patch.object(maps_app, 'download', lambda url, tell: buf.getvalue()), \
-                unittest.mock.patch.object(release_regions.yadisk, 'public_listing', lambda url: {}):   # (no network)
+        with unittest.mock.patch.object(maps_app, 'download', lambda url, tell: buf.getvalue()):
             got = release_regions.publish_disk(self.dist, disk, self.planet(), '20261030')
         self.assertEqual(up[0][0], 'app:/maps/overview.zip')
         with zipfile.ZipFile(io.BytesIO(up[0][1])) as z:                        # one pack, as a region's: the map and the graph
@@ -105,75 +105,119 @@ class Maps(unittest.TestCase):
             self.assertIn(b'date=2026-10-31', z.read('region.txt'))
             self.assertIn(b'tiles=20261030', z.read('region.txt'))
         self.assertEqual(up[1], ('publish', 'app:/maps'))
-        self.assertEqual(got['disk'], 'https://disk.example/d/x')
+        self.assertEqual([p for p, _ in up[2:]], ['catalog.json'])               # (no outlines made: none up)
+        self.assertEqual((got['files'], 'mirror' in got), ('https://b.example/maps/', False))
         self.assertEqual(got['overview'], {'zip': 'overview.zip', 'size': len(up[0][1]), 'tiles': '20261030',
-                                           'date': '2026-10-31'})
+                                           'date': '2026-10-31', 'files': True})
         self.assertEqual(json.loads(read(os.path.join(self.dist, 'catalog.json'))), got)
+        self.assertEqual(json.loads(up[2][1]), got)
         self.assertFalse(os.path.exists(os.path.join(self.dist, 'overview.zip')))
         os.makedirs(os.path.join(self.tmp, 'd2'))
-        again = release_regions.catalog(os.path.join(self.tmp, 'd2'), got, {'tiny'})
-        self.assertEqual((again['disk'], again['overview']), (got['disk'], got['overview']))
+        again = release_regions.catalog(os.path.join(self.tmp, 'd2'), dict(got, disk='https://disk.example/d/x'),
+                                        {'tiny'})
+        self.assertEqual((again['files'], again['overview']), (got['files'], got['overview']))
+        self.assertNotIn('disk', again)   # (Yandex Disk no more, the user 2026-12-18)
 
     def test_release_full_region_own_server(self):
-        """A region put onto the own server: its entry tells it ("files") - the clients know it there, not on the
-        disk."""
+        """A region put into the store: its entry tells it ("files"); on the mirror as well - "mirror" too; the
+        mirror refusing - only told."""
         entry = self.release_tiny()
         folder = os.path.join(self.tmp, 'work', 'data', 'tiny')
         store = type('S', (), {'KEY': 'files', 'upload': lambda self, path, file: None})()
-        got = release_regions.build_full(entry, folder, self.dist, self.planet(), '20261109', store)
-        self.assertIs(got['full']['files'], True)
+        got = release_regions.build_full(dict(entry), folder, self.dist, self.planet(), '20261109', store)
+        self.assertEqual((got['full']['files'], 'mirror' in got['full']), (True, False))
+        self.release_tiny()
+        took = []
+        mirror = type('M', (), {'KEY': 'mirror', 'upload': lambda self, path, file: took.append(path)})()
+        got = release_regions.build_full(dict(entry), folder, self.dist, self.planet(), '20261109', store,
+                                         also=mirror)
+        self.assertEqual((took, got['full']['files'], got['full']['mirror']), (['app:/maps/tiny.zip'], True, True))
+
+        def refuse(self, path, file):
+            raise release_regions.sftpstore.StoreError('sftp tiny.zip: exit 1')
+        self.release_tiny()
+        mirror = type('M', (), {'KEY': 'mirror', 'upload': refuse})()
+        got = release_regions.build_full(dict(entry), folder, self.dist, self.planet(), '20261109', store,
+                                         also=mirror)
+        self.assertEqual((got['full']['files'], 'mirror' in got['full']), (True, False))
 
     def test_release_store_key(self):
-        """The publish job with the own server: the catalog tells its folder as "files" (the disk's link, old
-        OSMapsCE's, kept from the previous catalog); a catalog made after keeps both. The catalog itself goes up there too
-        (the user 2026-11-22: GitHub's storage out of reach from the unit by TLS 1.2 - OSMapsCE asks the server first)."""
+        """The publish job with the bucket and the mirror (the user 2026-12-18: the own server kept for the EU's
+        users): the catalog tells both folders, the overview on both; the catalog and the outlines up to both - the
+        mirror's catalog swapped (old OSMapsCE reads its "files": the own server's zips)."""
         os.makedirs(self.dist)
         with open(os.path.join(self.dist, 'catalog.json'), 'w', encoding='utf-8') as f:
-            json.dump({'regions': [{'name': 'tiny', 'bbox': [49.9, 52.9, 50.1, 53.1]}],
-                       'disk': 'https://disk.example/d/x'}, f)
-        ups = {}
+            json.dump({'regions': [{'name': 'tiny', 'bbox': [49.9, 52.9, 50.1, 53.1],
+                                    'full': {'zip': 'tiny.zip', 'files': True}}]}, f)
+        with open(os.path.join(self.dist, 'outlines.json'), 'w', encoding='utf-8') as f:
+            json.dump({'tiny': []}, f)
+        ups = {'files': {}, 'mirror': {}}
 
         def upload(self, path, file):
-            with open(file, encoding='utf-8') if path == 'catalog.json' else open(file, 'rb') as f:
-                ups[path] = json.load(f) if path == 'catalog.json' else None
-        store = type('S', (), {'KEY': 'files', 'upload': upload,
-                               'publish': lambda self, path: 'http://203.0.113.5/maps/'})()
+            with open(file, 'rb') as f:
+                ups[self.KEY][path] = json.loads(f.read()) if path.endswith('.json') else None
+
+        def store(key, url):
+            return type('S', (), {'KEY': key, 'upload': upload, 'publish': lambda self, path: url})()
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, 'w') as z:
             z.writestr('trunk.grf', b'OSMG')
             z.writestr('region.txt', 'name=trunk\ndate=2026-11-09\n')
-        with unittest.mock.patch.object(maps_app, 'download', lambda url, tell: buf.getvalue()), \
-                unittest.mock.patch.object(release_regions.yadisk, 'public_listing', lambda url: {}):   # (no network)
-            got = release_regions.publish_disk(self.dist, store, self.planet(), '20261030')
-        self.assertEqual((got['files'], got['disk']), ('http://203.0.113.5/maps/', 'https://disk.example/d/x'))
-        self.assertIs(got['overview']['files'], True)
-        self.assertEqual(ups.get('catalog.json'), got)   # (the server's catalog = the release's, written whole)
+        with unittest.mock.patch.object(maps_app, 'download', lambda url, tell: buf.getvalue()):
+            got = release_regions.publish_disk(self.dist, store('files', 'https://b/maps/'), self.planet(), '20261030',
+                                               store('mirror', 'http://203.0.113.5/maps/'))
+        self.assertEqual((got['files'], got['mirror']), ('https://b/maps/', 'http://203.0.113.5/maps/'))
+        self.assertEqual((got['overview']['files'], got['overview']['mirror']), (True, True))
+        self.assertEqual(sorted(ups['files']), ['app:/maps/overview.zip', 'catalog.json', 'outlines.json'])
+        self.assertEqual(sorted(ups['mirror']), ['app:/maps/catalog.json', 'app:/maps/outlines.json', 'app:/maps/overview.zip'])
+        self.assertEqual(ups['files']['catalog.json'], got)
+        self.assertEqual(ups['mirror']['app:/maps/catalog.json'], release_regions.swapped(got))
+        self.assertEqual(ups['mirror']['app:/maps/outlines.json'], {'tiny': []})
         os.makedirs(os.path.join(self.tmp, 'd2'))
         again = release_regions.catalog(os.path.join(self.tmp, 'd2'), got, {'tiny'})
-        self.assertEqual((again['files'], again['disk']), (got['files'], got['disk']))
+        self.assertEqual((again['files'], again['mirror']), (got['files'], got['mirror']))
+
+    def test_swapped(self):
+        """The mirror's own catalog: its folder as "files", the store's as "mirror"; each whole zip's marks swapped -
+        one on the store alone is "mirror" only there."""
+        cat = {'files': 'https://b/', 'mirror': 'http://s/', 'overview': {'zip': 'o.zip', 'files': True, 'mirror': True},
+               'regions': [{'name': 'a', 'full': {'zip': 'a.zip', 'files': True, 'mirror': True}},
+                           {'name': 'b', 'full': {'zip': 'b.zip', 'files': True}}, {'name': 'c'}]}
+        got = release_regions.swapped(cat)
+        self.assertEqual((got['files'], got['mirror']), ('http://s/', 'https://b/'))
+        self.assertEqual(got['overview'], {'zip': 'o.zip', 'files': True, 'mirror': True})
+        self.assertEqual([r.get('full') for r in got['regions']],
+                         [{'zip': 'a.zip', 'files': True, 'mirror': True}, {'zip': 'b.zip', 'mirror': True}, None])
+        self.assertEqual(cat['regions'][1]['full'], {'zip': 'b.zip', 'files': True})   # (the catalog itself as it was)
+        self.assertEqual(maps_app.whole_ok(got, got['regions'][1]), False)            # (b not on the mirror)
 
     def test_release_store_choice(self):
-        """Where the regions whole go: the own server when its key is a secret, else Yandex Disk, else nowhere."""
+        """Where the regions whole go: the own server when its key is a secret, else nowhere (Yandex Disk no more:
+        the user 2026-12-18)."""
         tmp = self.tmp
         self.assertEqual(release_regions.store({'MAPS_SSH_KEY': 'K', 'MAPS_HOST': 'h', 'YANDEX_DISK_TOKEN': 'T'},
                                                 tmp).KEY, 'files')
-        self.assertEqual(release_regions.store({'YANDEX_DISK_TOKEN': 'T'}, tmp).KEY, 'disk')
+        self.assertIsNone(release_regions.store({'YANDEX_DISK_TOKEN': 'T'}, tmp))
         self.assertIsNone(release_regions.store({}, tmp))
 
     def test_release_store_bucket(self):
-        """The bucket (Yandex Object Storage, the user 2026-12-16: reachable with the white lists) before all."""
+        """The bucket (Yandex Object Storage, the user 2026-12-16: reachable with the white lists) before all; the own
+        server its mirror (the user 2026-12-18), only with both."""
         s3 = {'YC_S3_KEY_ID': 'i', 'YC_S3_SECRET': 's', 'YC_S3_BUCKET': 'osmapsce-maps'}
         made = []
         orig = s3store.boto_client
         s3store.boto_client = lambda k, sec: made.append(k) or object()
         try:
-            got = release_regions.store(dict(s3, MAPS_SSH_KEY='K', MAPS_HOST='h', YANDEX_DISK_TOKEN='T'), self.tmp)
+            got = release_regions.store(dict(s3, MAPS_SSH_KEY='K', MAPS_HOST='h'), self.tmp)
         finally:
             s3store.boto_client = orig
         self.assertEqual((got.KEY, got.bucket, made), ('files', 'osmapsce-maps', ['i']))
-        both = dict(s3, YANDEX_DISK_TOKEN='T', MAPS_DISK_TOO='1')
-        self.assertEqual(release_regions.also_disk(both).KEY, 'disk')   # (the disk's copies on as before)
-        self.assertIsNone(release_regions.also_disk(dict(both, YC_S3_BUCKET='')))   # (no store: the disk is it)
+        both = dict(s3, MAPS_SSH_KEY='K', MAPS_HOST='h')
+        got = release_regions.mirror(both, self.tmp)
+        self.assertEqual((got.KEY, got.host), ('mirror', 'h'))
+        self.assertEqual(release_regions.sftpstore.Store.KEY, 'files')                # (the class's own as it was)
+        self.assertIsNone(release_regions.mirror(dict(both, YC_S3_BUCKET=''), self.tmp))   # (no bucket: the server is
+        self.assertIsNone(release_regions.mirror(s3, self.tmp))                            # the store itself)
 
     def test_bundled_roots(self):
         """HTTPS with its own roots besides Windows' (the user 2026-11-19, a Windows 7 PC: CERTIFICATE_VERIFY_FAILED,
@@ -186,7 +230,7 @@ class Maps(unittest.TestCase):
         self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)   # (still checked: only more roots)
         self.assertTrue(ctx.check_hostname)
         https = [h for h in urllib.request._opener.handlers if isinstance(h, urllib.request.HTTPSHandler)]
-        self.assertEqual([h._context for h in https], [ctx])   # every urlopen of the app (pmextract, yadisk) uses it
+        self.assertEqual([h._context for h in https], [ctx])   # every urlopen of the app (pmextract, the lists) uses it
 
     def test_secure_first(self):
         """The own server's archives over HTTPS first (the user 2026-11-12: its certificate for its address; Windows 7
@@ -216,26 +260,6 @@ class Maps(unittest.TestCase):
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), b'zip')
         self.assertRaises(urllib.error.URLError, maps_app.download_any, ['https://x/a'], path, lambda p, t: None, opener)
-
-    def test_disk_copies(self):
-        """The disk's copies into the catalog (the user 2026-11-12: two sources, the disk's dated - older ones told):
-        each region's and the overview's {size, date} by the public folder's listing; none there - none."""
-        cat = {'regions': [{'name': 'a', 'zip': 'a.zip'}, {'name': 'b', 'zip': 'b.zip', 'disk': {'size': 1}}],
-               'overview': {'zip': 'overview.zip'}}
-        listing = {'a.zip': {'size': 10, 'date': '2026-11-05'}, 'overview.zip': {'size': 5, 'date': '2026-11-01'}}
-        got = release_regions.disk_copies(cat, listing)
-        self.assertEqual(got['regions'][0]['disk'], {'size': 10, 'date': '2026-11-05'})
-        self.assertNotIn('disk', got['regions'][1])   # (gone from the disk: not offered)
-        self.assertEqual(got['overview']['disk'], {'size': 5, 'date': '2026-11-01'})
-
-    def test_disk_too(self):
-        """The disk as well as the own server only on the schedule's run (the user 2026-11-12: its upload limit -
-        twice a month), with its token; without the own server the disk is the store itself."""
-        both = {'MAPS_SSH_KEY': 'K', 'MAPS_HOST': 'h', 'YANDEX_DISK_TOKEN': 'T', 'MAPS_DISK_TOO': '1'}
-        self.assertEqual(release_regions.also_disk(both).KEY, 'disk')
-        self.assertIsNone(release_regions.also_disk(dict(both, MAPS_DISK_TOO='')))
-        self.assertIsNone(release_regions.also_disk(dict(both, YANDEX_DISK_TOKEN='')))
-        self.assertIsNone(release_regions.also_disk({'YANDEX_DISK_TOKEN': 'T', 'MAPS_DISK_TOO': '1'}))
 
     def test_release_trunk_date(self):
         """The trunk roads' build in the catalog (the user 2026-10-30: an old graph on the card took the toll road -
@@ -279,11 +303,12 @@ class Maps(unittest.TestCase):
         for name in ('b_oblast', 'a_krai'):
             with open(os.path.join(self.dist, name + '.json'), 'w') as f:
                 json.dump({'name': name}, f)
-        previous = {'regions': [{'name': 'c_old'}, {'name': 'a_krai', 'date': 'last week'}]}
+        previous = {'regions': [{'name': 'c_old', 'disk': {'size': 1}}, {'name': 'a_krai', 'date': 'last week'}]}
         for _ in range(2):                                     # again: the catalog itself not an entry
             cat = release_regions.catalog(self.dist, previous, {'a_krai', 'b_oblast', 'c_old'})
         self.assertEqual(cat['version'], 1)
-        self.assertEqual(cat['regions'], [{'name': 'a_krai'}, {'name': 'b_oblast'}, {'name': 'c_old'}])   # (kept)
+        self.assertEqual(cat['regions'], [{'name': 'a_krai'}, {'name': 'b_oblast'}, {'name': 'c_old'}])   # (kept;
+        # its Yandex Disk copy gone - the user 2026-12-18)
         self.assertEqual(json.loads(read(os.path.join(self.dist, 'catalog.json'))), cat)
         # a kept entry gets today's title (the user 2026-10-29: "Украина:" off the oblasts - not only when rebuilt)
         previous = {'regions': [{'name': 'kiev_oblast', 'title': 'Украина: Киев и Киевская область'}]}
@@ -324,7 +349,31 @@ class Maps(unittest.TestCase):
             return b'{"regions": []}' if url.endswith('catalog.json') else b'[{"key": "a.pmtiles"}, {"key": "b.pmtiles"}, {"key": "c.pmtiles"}]'
         self.assertEqual(maps_app.load_catalog(get), {'regions': []})
         self.assertEqual(maps_app.pmextract.latest_build(get), maps_app.pmextract.SERVER + 'c.pmtiles')   # the newest
-        self.assertEqual(asked, [release_regions.ASSETS + 'catalog.json', maps_app.pmextract.BUILDS])
+        self.assertEqual(asked, [maps_app.LISTS[0] + 'catalog.json', maps_app.pmextract.BUILDS])
+
+    def test_lists_in_turn(self):
+        """The catalog and the outlines (the user 2026-12-18): the bucket, the own server (HTTPS, then HTTP), GitHub's
+        release - the first that gives JSON; none - the last one's error."""
+        self.assertEqual(maps_app.LISTS, ('https://storage.yandexcloud.net/osmapsce-maps/maps/',
+                                          'https://osmapsce.duckdns.org:9443/maps/', 'http://osmapsce.duckdns.org/maps/'))
+        asked = []
+
+        def get(url):
+            asked.append(url)
+            if url.startswith('https://storage'):
+                raise urllib.error.URLError('unreachable')
+            if url.startswith('https://osmapsce'):
+                return b'<html>not JSON</html>'
+            return b'{"a": 1}'
+        self.assertEqual(maps_app.load_outlines(get), {'a': 1})
+        self.assertEqual(asked, [b + 'outlines.json' for b in maps_app.LISTS])
+
+        def none(url):
+            asked.append(url)
+            raise urllib.error.URLError(url)
+        del asked[:]
+        self.assertRaisesRegex(urllib.error.URLError, 'releases', maps_app.load_catalog, none)
+        self.assertEqual(asked, [b + 'catalog.json' for b in maps_app.LISTS + (release_regions.ASSETS,)])
 
     def test_moscow_parking_in_its_region_only(self):
         """The set kept in the repo (make_parklines.py) goes into Moscow's region: both zips, the drive; others none."""
@@ -590,20 +639,20 @@ class Maps(unittest.TestCase):
                 self.assertEqual(app.go['text'], 'Собрать выбранные карты')   # (renamed: the user 2026-11-12)
                 self.assertEqual(str(app.go['style']), 'Go.TButton')
                 self.assertFalse(app.go.instate(['disabled']))
-            self.assertEqual(app.tree.item('a_oblast', 'values')[3:], ('—', '—'))   # no ready zip: no buttons
+            self.assertEqual(app.tree.item('a_oblast', 'values')[3:], ('—',))   # no ready zip: no button
             app.cat = dict(cat, files='http://f/', regions=[dict(cat['regions'][0], full={'zip': 'a.zip', 'files': True}),
                                                             cat['regions'][1]])
             app.chosen = set()
             app.refresh()
-            self.assertEqual(app.tree.item('a_oblast', 'values')[3:], ('⬇ скачать', '—'))
+            self.assertEqual(app.tree.item('a_oblast', 'values')[3:], ('⬇ скачать',))
             bx = app.tree.bbox('a_oblast', 'files')
             with unittest.mock.patch.object(maps_app.threading, 'Thread') as thread:
-                app.click(type('E', (), {'x': bx[0] + 5, 'y': bx[1] + 5})())        # its button: that source's zip
+                app.click(type('E', (), {'x': bx[0] + 5, 'y': bx[1] + 5})())        # its button: its whole zip
                 self.assertEqual(app.chosen, set())                                 # (not picked)
-                self.assertEqual(thread.call_args[1]['args'][1:], ([('a_oblast', app.cat['regions'][0])], 'files',
-                                                                   drive, True))
+                self.assertEqual(thread.call_args[1]['args'][1:], ([('a_oblast', app.cat['regions'][0])], drive,
+                                                                   True))
                 self.assertEqual(app.go['text'], 'Отменить запись')                 # the bottom button cancels it
-                app.get_ready('a_oblast', 'files')
+                app.get_ready('a_oblast')
                 self.assertEqual(thread.call_count, 1)                              # not twice at once
                 app.on_done(None)
                 app.root.update()                                                   # (laid out: the buttons placed)
@@ -616,7 +665,7 @@ class Maps(unittest.TestCase):
                 app.cell_buttons[0].invoke()                                        # the hand over it (2026-11-13)
                 self.assertEqual(thread.call_count, 2)
                 app.on_done(None)
-                bx = app.tree.bbox('b_oblast', 'disk')
+                bx = app.tree.bbox('b_oblast', 'files')
                 app.click(type('E', (), {'x': bx[0] + 5, 'y': bx[1] + 5})())        # none there: told, nothing done
                 self.assertEqual(thread.call_count, 2)
                 self.assertIn('нет', app.status.get())
@@ -674,32 +723,25 @@ class Maps(unittest.TestCase):
         self.assertEqual([p for p, _ in told], sorted(p for p, _ in told))
 
     def test_ready_sources(self):
-        """A row's two buttons (the user 2026-11-12): the own server's whole zip (its entry's "files", the catalog's
-        folder), the disk's copy (its entry's "disk": dated dd.mm, older than the region's build - marked); none there -
-        '—'; the overview's entry the same."""
-        cat = {'files': 'http://f/maps/', 'disk': 'https://disk.yandex.ru/d/x',
-               'overview': {'zip': 'overview.zip', 'files': True, 'disk': {'date': '2026-11-01'}},
-               'regions': [{'name': 'a', 'date': '2026-11-10', 'zip': 'a.zip',
-                            'full': {'zip': 'a.zip', 'files': True}, 'disk': {'size': 5, 'date': '2026-11-05'}},
-                           {'name': 'b', 'date': '2026-11-05', 'zip': 'b.zip', 'full': {'zip': 'b.zip'},
-                            'disk': {'size': 5, 'date': '2026-11-05'}},
-                           {'name': 'c', 'date': '2026-11-05', 'zip': 'c.zip'}]}
+        """A row's button (the user 2026-11-12; Yandex Disk's beside it gone 2026-12-18): the whole zip in the store
+        (its entry's "files", the catalog's folder) - from there, then from the mirror when it has it (the user
+        2026-12-18: the own server kept for the EU's users); none there - '—'; the overview's entry the same."""
+        cat = {'files': 'https://b/maps/', 'mirror': 'http://s/maps/',
+               'overview': {'zip': 'overview.zip', 'files': True, 'mirror': True},
+               'regions': [{'name': 'a', 'zip': 'a.zip', 'full': {'zip': 'a.zip', 'files': True}},
+                           {'name': 'b', 'zip': 'b.zip', 'full': {'zip': 'b.zip'}},
+                           {'name': 'c', 'zip': 'c.zip'}]}
         a, b, c = cat['regions']
         A = maps_app
-        self.assertEqual([A.source_ok(cat, e, A.FILES) for e in (a, b, c, cat['overview'])], [True, False, False, True])
-        self.assertEqual([A.source_ok(cat, e, A.DISK) for e in (a, b, c, cat['overview'])], [True, True, False, True])
-        self.assertFalse(A.source_ok(dict(cat, files=None), a, A.FILES))      # no server folder in the catalog
-        self.assertFalse(A.source_ok(dict(cat, disk=None), a, A.DISK))
-        self.assertEqual(A.whole_url(cat, a, A.FILES), 'http://f/maps/a.zip')
-        self.assertEqual(A.whole_url(cat, cat['overview'], A.FILES), 'http://f/maps/overview.zip')
-        href = lambda pub, name: 'https://dl/%s/%s' % (pub[-1], name)   # noqa: E731
-        self.assertEqual(A.whole_url(cat, b, A.DISK, href), 'https://dl/x/b.zip')
-        self.assertEqual((A.disk_old(a), A.disk_old(b), A.disk_old(c)), (True, False, False))
-        self.assertEqual(A.source_cell(cat, a, A.FILES), '⬇ скачать')
-        self.assertEqual(A.source_cell(cat, a, A.DISK), '⬇ 05.11 ⚠ старая')   # older than the region's build
-        self.assertEqual(A.source_cell(cat, b, A.DISK), '⬇ 05.11')
-        self.assertEqual((A.source_cell(cat, b, A.FILES), A.source_cell(cat, c, A.DISK)), ('—', '—'))
-        self.assertEqual(A.source_cell(cat, dict(b, disk={'size': 5}), A.DISK), '⬇ скачать')   # (no date known)
+        self.assertEqual([A.whole_ok(cat, e) for e in (a, b, c, cat['overview'])], [True, False, False, True])
+        self.assertFalse(A.whole_ok(dict(cat, files=None), a))      # no folder in the catalog
+        self.assertEqual(A.whole_urls(cat, a), ['https://b/maps/a.zip'])                     # (not on the mirror)
+        self.assertEqual(A.whole_urls(cat, cat['overview']), ['https://b/maps/overview.zip', 'https://s:9443/maps/overview.zip',
+                                                              'http://s/maps/overview.zip'])
+        self.assertEqual(A.whole_urls(dict(cat, mirror=None), cat['overview']), ['https://b/maps/overview.zip'])
+        old = {'files': 'http://s/maps/', 'regions': [a]}                                   # (an old catalog: the server's)
+        self.assertEqual(A.whole_urls(old, a), ['https://s:9443/maps/a.zip', 'http://s/maps/a.zip'])
+        self.assertEqual((A.whole_cell(cat, a), A.whole_cell(cat, b), A.whole_cell(cat, c)), ('⬇ скачать', '—', '—'))
 
     def test_far_regions_last(self):
         """Regions outside the former USSR (the user 2026-11-12): last in the list, each group by its title, marked."""
@@ -714,18 +756,18 @@ class Maps(unittest.TestCase):
 
     def test_ready_job(self):
         """What a row's button gets: the region whole, the overview's pack when the drive needs it (none there, an
-        older trunk graph) and that source has it; the overview's own row - the pack; nothing there - nothing."""
+        older trunk graph) and it is in the store; the overview's own row - the pack; nothing there - nothing."""
         ov = {'zip': 'overview.zip', 'files': True, 'date': 't2'}
         a = {'name': 'a', 'full': {'zip': 'a.zip', 'files': True}}
         cat = {'files': 'http://f/', 'overview': ov, 'regions': [a, {'name': 'b'}]}
-        J, F = maps_app.ready_job, maps_app.FILES
-        self.assertEqual(J(cat, 'a', F, None, None), [('a', a), ('overview', ov)])          # none on the drive
-        self.assertEqual(J(cat, 'a', F, '20261101', 't1'), [('a', a), ('overview', ov)])    # an older graph
-        self.assertEqual(J(cat, 'a', F, '20261101', 't2'), [('a', a)])                      # the pack fresh
-        self.assertEqual(J(dict(cat, overview=dict(ov, date=None)), 'a', F, '20261101', 't1'), [('a', a)])
-        self.assertEqual(J(cat, 'overview', F, '20261101', 't2'), [('overview', ov)])
-        self.assertEqual(J(cat, 'a', maps_app.DISK, None, None), [])                         # not on the disk
-        self.assertEqual(J(cat, 'b', F, None, None), [('overview', ov)])                     # (b: no zip - the caller
+        J = maps_app.ready_job
+        self.assertEqual(J(cat, 'a', None, None), [('a', a), ('overview', ov)])          # none on the drive
+        self.assertEqual(J(cat, 'a', '20261101', 't1'), [('a', a), ('overview', ov)])    # an older graph
+        self.assertEqual(J(cat, 'a', '20261101', 't2'), [('a', a)])                      # the pack fresh
+        self.assertEqual(J(dict(cat, overview=dict(ov, date=None)), 'a', '20261101', 't1'), [('a', a)])
+        self.assertEqual(J(cat, 'overview', '20261101', 't2'), [('overview', ov)])
+        self.assertEqual(J(dict(cat, files=None), 'a', None, None), [])                   # no store in the catalog
+        self.assertEqual(J(cat, 'b', None, None), [('overview', ov)])                     # (b: no zip - the caller
                                                                                             # tells, gets nothing)
 
     def test_download_to_and_unpack(self):
@@ -800,7 +842,7 @@ class Maps(unittest.TestCase):
         patch = unittest.mock.patch.object
         with patch(maps_app, 'download_to', download_to), \
                 patch(maps_app.tempfile, 'gettempdir', lambda: os.path.join(self.tmp, 'T')):
-            maps_app.App.work(app, maps_app.App.fetch_ready.__get__(app), [('a', a), ('overview', ov)], 'files', target)
+            maps_app.App.work(app, maps_app.App.fetch_ready.__get__(app), [('a', a), ('overview', ov)], target)
         news = []
         while not app.news.empty():
             news.append(app.news.get())
@@ -812,7 +854,7 @@ class Maps(unittest.TestCase):
         self.assertEqual((maps_app.overview_date(target), maps_app.trunk_date(target)), ('t', 'g'))
         self.assertFalse(os.path.exists(os.path.join(target, 'OSMapsData', 'trunk')))
         self.assertFalse(os.path.exists(os.path.join(self.tmp, 'T', maps_app.STAGE, 'ready')))
-        self.assertTrue(any(k == 'status' and v.startswith('Готово с сервера: A, ') for k, v in news), news)
+        self.assertTrue(any(k == 'status' and v.startswith('Готово: A, ') for k, v in news), news)
 
     installs = []
 

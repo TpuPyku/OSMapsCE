@@ -237,11 +237,11 @@ class Loader(unittest.TestCase):
         with patch(maps_app, 'copy_to', lambda *a: None), patch(maps_app, 'stage_dir', lambda: self.tmp + '/S'):
             maps_app.App.write_all(app, self.cat['regions'], self.card, False, False, True)
             maps_app.App.write_all(app, self.cat['regions'], self.card, False, False, False)
-            with patch(maps_app, 'whole_url', lambda *a: 'http://f/x.zip'), \
+            with patch(maps_app, 'whole_urls', lambda *a: ['http://f/x.zip']), \
                     patch(maps_app, 'download_any', lambda urls, path, tell: open(path, 'wb').close()), \
                     patch(maps_app, 'unpack_whole', lambda *a: None):
-                maps_app.App.fetch_ready(app, [('spb', self.cat['regions'][1]), ('overview', {})], 'files',
-                                         self.card, True)
+                maps_app.App.fetch_ready(app, [('spb', self.cat['regions'][1]), ('overview', {})], self.card,
+                                         True)
         self.assertEqual(calls, [['moscow', 'spb'], ['spb', 'overview']])   # (write_cams: regions of the catalog only)
         news = []
         while not app.news.empty():
@@ -249,7 +249,7 @@ class Loader(unittest.TestCase):
             if k == 'status':
                 news.append(v)
         self.assertTrue(any(v.startswith('Готово, cams.') for v in news), news)
-        self.assertTrue(any(v.startswith('Готово с сервера: П, Обзорная карта и магистрали, cams.') for v in news), news)
+        self.assertTrue(any(v.startswith('Готово: П, Обзорная карта и магистрали, cams.') for v in news), news)
 
     def test_cams_only(self):
         """"Обновить камеры": the regions on the card, no maps downloaded."""

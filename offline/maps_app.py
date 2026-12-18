@@ -25,7 +25,6 @@ import zipfile
 import pmextract
 import release_regions
 import speedcams
-import yadisk
 from maps_lang import EN
 
 APP = 'OSMCE-PC-Downloader'   # the program's name (the user 2026-11-24; was OSMapsCE-Maps)
@@ -85,7 +84,7 @@ def region_title(r):
 MAXZOOM = 15   # Protomaps' deepest: the house numbers, the car parks
 STATE = {'new': T('нет'), 'update': T('есть новее'), 'ok': T('свежая')}
 kTilesPart = 0.75   # a region's progress: its tiles up to here, then the release's zip (the graph, the search)
-RELEASE = '1.3'   # the loader's own number, raised by hand (it changes less often than OSMapsCE); the date: build_app.bat's
+RELEASE = '1.4'   # the loader's own number, raised by hand (it changes less often than OSMapsCE); the date: build_app.bat's
 try:
     from app_build import BUILD
 except ImportError:   # (run from the sources)
@@ -175,12 +174,28 @@ def download_any(urls, path, tell, open_url=None):
                 raise
 
 
+# Where the catalog and the outlines are asked, in turn (the user 2026-12-18: the bucket - reachable with the mobile
+# internet's white lists; then the own server, then GitHub's release - as OSMapsCE's offmaps.cpp)
+LISTS = ('https://storage.yandexcloud.net/osmapsce-maps/maps/',) + tuple(secure_first('http://osmapsce.duckdns.org/maps/'))
+
+
+def first_json(name, get):
+    """The file of that name from the first of LISTS + the release that gives JSON; the last one's error if none."""
+    bases = LISTS + (release_regions.ASSETS,)
+    for i, base in enumerate(bases):
+        try:
+            return json.loads(get(base + name))
+        except (OSError, ValueError):   # (unreachable, refused, not there, not JSON)
+            if i == len(bases) - 1:
+                raise
+
+
 def load_catalog(get=http_get):
-    return json.loads(get(release_regions.ASSETS + 'catalog.json'))
+    return first_json('catalog.json', get)
 
 
 def load_outlines(get=http_get):
-    return json.loads(get(release_regions.ASSETS + 'outlines.json'))
+    return first_json('outlines.json', get)
 
 
 def installed(drive):
@@ -383,54 +398,42 @@ def drop_old_trunk(drive):
     shutil.rmtree(os.path.join(drive, 'OSMapsData', TRUNK), ignore_errors=True)
 
 
-FILES, DISK = 'files', 'disk'   # a row's two buttons (the user 2026-11-12): the own server's whole zip, the disk's copy
-OLD_MARK = T('⚠ старая')          # the disk's copy older than the region's build (the disk: uploaded twice a month)
+FILES = 'files'   # a row's button (the user 2026-11-12; Yandex Disk's beside it gone 2026-12-18): the whole zip
 FAR_MARK = '✈ '                # a region outside the former USSR: last in the list (BMP symbols: Windows 7's Tk)
 
 
-def source_ok(cat, entry, source):
-    """The entry's whole zip (a region's, or the overview's) there: on the own server (its "files"), on the disk (its
-    "disk" copy, the catalog's listing)."""
-    if source == FILES:
-        return bool(cat.get('files') and entry.get('full', entry).get('files'))
-    return bool(cat.get('disk') and entry.get('disk'))
+def whole_ok(cat, entry):
+    """The entry's whole zip (a region's, or the overview's) in the store (the catalog's "files")."""
+    return bool(cat.get('files') and entry.get('full', entry).get('files'))
 
 
-def whole_url(cat, entry, source, href=yadisk.public_href):
-    """The entry's whole zip's download link from that source (the disk's: asked of it - a network call)."""
-    name = entry.get('full', entry)['zip']
-    return cat['files'] + name if source == FILES else href(cat['disk'], name)
+def whole_urls(cat, entry):
+    """The entry's whole zip's links to try: the store's, then the mirror's when it has it (the user 2026-12-18: the
+    own server kept for the EU's users); the own server's over HTTPS first (secure_first)."""
+    whole = entry.get('full', entry)
+    urls = secure_first(cat['files'] + whole['zip'])
+    if cat.get('mirror') and whole.get('mirror'):
+        urls += secure_first(cat['mirror'] + whole['zip'])
+    return urls
 
 
-def disk_old(entry):
-    """The disk's copy older than the entry's build (both YYYY-MM-DD)."""
-    copy, date = entry.get('disk', {}).get('date'), entry.get('date')
-    return bool(copy and date and copy < date)
-
-
-def source_cell(cat, entry, source):
-    """A row's button: '—' none there; the disk's with its copy's date (dd.mm), an older one marked."""
-    if not source_ok(cat, entry, source):
-        return '—'
-    if source == FILES:
-        return T('⬇ скачать')
-    day = entry['disk'].get('date', '')
-    text = '⬇ ' + ('%s.%s' % (day[8:10], day[5:7]) if len(day) == 10 else T('скачать'))
-    return text + ' ' + OLD_MARK if disk_old(entry) else text
+def whole_cell(cat, entry):
+    """A row's button: '—' none there."""
+    return T('⬇ скачать') if whole_ok(cat, entry) else '—'
 
 
 def row_title(r):
     return (FAR_MARK if r.get('far') else '') + region_title(r)
 
 
-def ready_job(cat, name, source, have_tiles, have_trunk):
-    """[(folder, entry)] a row's button gets from that source: the region whole, and the overview's pack when the
+def ready_job(cat, name, have_tiles, have_trunk):
+    """[(folder, entry)] a row's button gets: the region whole, and the overview's pack when the
     drive needs it (none there, or an older trunk graph) - or that row itself the overview's."""
     jobs = [(r['name'], r) for r in cat['regions'] if r['name'] == name]
     ov = cat.get('overview')
     if ov and (name == OVERVIEW or pack_needed(ov, have_tiles, have_trunk)):
         jobs.append((OVERVIEW, ov))
-    return [(n, e) for n, e in jobs if source_ok(cat, e, source)]
+    return [(n, e) for n, e in jobs if whole_ok(cat, e)]
 
 
 def pack_needed(ov, have_tiles, have_trunk):
@@ -690,9 +693,9 @@ class App:
         self.regions = RegionMap(self.tk, middle, MAP_W, MAP_H, self.map_pick, self.map_title)
         self.map = self.regions.canvas
         self.map.pack(side='left', fill='both')
-        self.tree = ttk.Treeview(middle, columns=('size', 'have', 'state', FILES, DISK), height=16, selectmode='none')
+        self.tree = ttk.Treeview(middle, columns=('size', 'have', 'state', FILES), height=16, selectmode='none')
         for col, text, w in (('#0', T('Область'), 280), ('size', T('Граф и поиск'), 100), ('have', T('На флешке'), 100),
-                             ('state', T('Состояние'), 100), (FILES, T('С сервера'), 100), (DISK, T('С Я.Диска'), 140)):
+                             ('state', T('Состояние'), 100), (FILES, T('Целиком'), 100)):
             self.tree.heading(col, text=text, anchor='w')
             self.tree.column(col, width=w)
         self.tree.tag_configure('chosen', background=ACCENT, foreground=INK)   # the chosen ones: lit
@@ -761,7 +764,7 @@ class App:
             tags = ('chosen',) if r['name'] in self.chosen else ('update',) if st[r['name']] == 'update' else ()
             self.tree.insert('', 'end', iid=r['name'], text=row_title(r), tags=tags,
                              values=(T('%.1f МБ') % (r['size'] / 1e6), have.get(r['name'], '—'), STATE[st[r['name']]],
-                                     source_cell(self.cat, r, FILES), source_cell(self.cat, r, DISK)))
+                                     whole_cell(self.cat, r)))
         self.paint(st)
         self.root.after_idle(self.place_buttons)   # (the rows laid out first)
         self.status.set(T('Областей: %d, выбрано %d (%.0f МБ графа и поиска; плитки ещё в 5–15 раз больше). '
@@ -779,7 +782,7 @@ class App:
                 ov = self.cat.get('overview', {})
                 self.tree.insert('', 'end', iid=name, text=title, tags=tags,
                                  values=(size, date or '—', {'new': T('нет'), 'update': T('есть новее'), 'ok': T('есть')}[state],
-                                         source_cell(self.cat, ov, FILES), source_cell(self.cat, ov, DISK)))
+                                         whole_cell(self.cat, ov)))
 
     def scrolled(self, first, last):
         self.scroll.set(first, last)
@@ -792,20 +795,18 @@ class App:
             b.destroy()
         self.cell_buttons = []
         for name in self.tree.get_children():
-            for source in (FILES, DISK):
-                box = self.tree.bbox(name, source)
-                if not box or self.tree.set(name, source) == '—':
-                    continue
-                b = self.ttk.Button(self.tree, text=self.tree.set(name, source), cursor='hand2', style='Cell.TButton',
-                                    command=lambda n=name, s=source: self.get_ready(n, s))
-                b.place(x=box[0] + 2, y=box[1] + 1, width=box[2] - 4, height=box[3] - 2)
-                self.cell_buttons.append(b)
+            box = self.tree.bbox(name, FILES)
+            if not box or self.tree.set(name, FILES) == '—':
+                continue
+            b = self.ttk.Button(self.tree, text=self.tree.set(name, FILES), cursor='hand2', style='Cell.TButton',
+                                command=lambda n=name: self.get_ready(n))
+            b.place(x=box[0] + 2, y=box[1] + 1, width=box[2] - 4, height=box[3] - 2)
+            self.cell_buttons.append(b)
 
-    def click(self, event):   # a click picks a region or lets it go (no Ctrl); on its button: that source's zip
+    def click(self, event):   # a click picks a region or lets it go (no Ctrl); on its button: its whole zip
         name = self.tree.identify_row(event.y)
-        source = {'#4': FILES, '#5': DISK}.get(self.tree.identify_column(event.x))
-        if name and source:
-            self.get_ready(name, source)
+        if name and self.tree.identify_column(event.x) == '#4':
+            self.get_ready(name)
         elif name:
             self.chosen = toggled(self.chosen, name)
             self.refresh()
@@ -903,19 +904,19 @@ class App:
             self.refresh()
             self.status.set(T('Удалено: %d. ') % len(gone) + self.status.get())
 
-    def get_ready(self, name, source):
-        """A row's button (the user 2026-11-12): the region's whole zip from that source onto the drive (the overview's
+    def get_ready(self, name):
+        """A row's button (the user 2026-11-12): the region's whole zip onto the drive (the overview's
         too when needed); the bottom button cancels it as a writing; not while writing."""
         drive = self.drive.get()
         if self.go['text'] != GO:
             self.status.set(T('Идёт запись'))
             return
-        jobs = ready_job(self.cat, name, source, overview_date(drive), trunk_date(drive))
+        jobs = ready_job(self.cat, name, overview_date(drive), trunk_date(drive))
         if name not in [n for n, _ in jobs]:
-            self.status.set(T('Готового архива %s нет') % (T('на сервере') if source == FILES else T('на Я.Диске')))
+            self.status.set(T('Готового архива нет'))
             return
         self.go.configure(text=BUSY, style='Busy.TButton')
-        threading.Thread(target=self.work, args=(self.fetch_ready, jobs, source, drive, self.cams_on.get()),
+        threading.Thread(target=self.work, args=(self.fetch_ready, jobs, drive, self.cams_on.get()),
                          daemon=True).start()
 
     def update_cams(self):
@@ -944,7 +945,7 @@ class App:
         got = write_cams(self.cat, drive, known, files)
         return T(', камер и опасностей: %d (данные камер: New Navitel)') % got
 
-    def fetch_ready(self, jobs, source, drive, cams=False):
+    def fetch_ready(self, jobs, drive, cams=False):
         """The whole zips into the PC's temp folder, unpacked there, then onto the card at once (copy_to); the bar for
         the whole job - each zip a part of it, the copy the last."""
         stage = os.path.join(stage_dir(), 'ready')
@@ -957,15 +958,14 @@ class App:
             tell = lambda part, text, h=titles.get(name, name), k=k: self.tell(h, (k + part) / total, text)   # noqa: E731
             tell(0, T('ссылка…'))
             zpath = os.path.join(stage, name + '.zip')
-            download_any(secure_first(whole_url(self.cat, entry, source)), zpath, tell)
+            download_any(whole_urls(self.cat, entry), zpath, tell)
             unpack_whole(zpath, os.path.join(stage, 'OSMapsData', name))
             os.remove(zpath)
         copy_to(stage, drive, lambda part, text: self.tell(T('На флешку'), (total - 1 + part) / total, text))
         if OVERVIEW in [n for n, _ in jobs]:
             drop_old_trunk(drive)
         shutil.rmtree(stage, ignore_errors=True)
-        said = T('Готово %s: %s') % (T('с сервера') if source == FILES else T('с Я.Диска'),
-                                     ', '.join(titles.get(n, n) for n, _ in jobs))
+        said = T('Готово: %s') % ', '.join(titles.get(n, n) for n, _ in jobs)
         said += self.add_cams(drive, [n for n, _ in jobs]) if cams else ''
         self.news.put(('status', said + T('. Флешку — в ГУ (папка OSMapsData в корне).')))
         self.news.put(('catalog', self.cat))
