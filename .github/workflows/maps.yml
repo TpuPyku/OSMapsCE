@@ -147,7 +147,9 @@ jobs:
           gh release download maps -p catalog.json -O previous.json || echo '{"regions": []}' > previous.json
           python offline/release_regions.py catalog dist previous.json
       - name: The regions' outlines for the app's map and the overview's cut (the sources' .poly)
-        run: python offline/make_outlines.py dist/outlines.json
+        run: |   # (a source not reached: the previous outline - 2026-12-21 Geofabrik refused the runner, nothing published)
+          gh release download maps -p outlines.json -O outlines.previous.json || true
+          python offline/make_outlines.py dist/outlines.json outlines.previous.json
       - name: The overview's pack (the map and the trunk roads), the catalog and the outlines into the bucket and onto the server
         if: ${{ env.YC_S3_BUCKET != '' || env.MAPS_SSH_KEY != '' }}
         run: python offline/release_regions.py disk dist
