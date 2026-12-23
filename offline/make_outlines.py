@@ -3,12 +3,14 @@ region's source extract's .poly (openstreetmap.fr, Geofabrik - make_region.py's 
 simplified (OUTLINE_M) and rounded, east of 180 degrees kept on the east (Chukotka). The release's outlines.json:
 {name: [[[lon, lat], ...], ...]}.
 
-    python make_outlines.py <out.json>
+    python make_outlines.py <out.json> [previous.json]
 """
 import json
+import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 
 import make_graph
 import make_region
@@ -46,11 +48,26 @@ def shape(ring):
     return [[round(lon / 1e6 + (360 if lon < -100e6 else 0), 3), round(lat / 1e6, 3)] for lat, lon in pts]
 
 
-def outlines(regions, get):
-    """{name: rings} of make_region.regions()'s {name: url or [urls]}; get(url) -> the .poly's text."""
-    out = {}
+def outlines(regions, get, old=None):
+    """{name: rings} of make_region.regions()'s {name: url or [urls]}; get(url) -> the .poly's text. A source that fails:
+    old's rings of the region (the previous outlines; none - the error), and a site not reached is not asked again
+    (each try waits for half an hour)."""
+    out, down, old = {}, set(), old or {}
     for name, urls in regions.items():
-        out[name] = [shape(r) for u in (urls if isinstance(urls, list) else [urls]) for r in parse_poly(poly_text(u, get))]
+        urls = urls if isinstance(urls, list) else [urls]
+        sites = {urllib.parse.urlsplit(u).netloc for u in urls}
+        if name in old and sites & down:
+            out[name] = old[name]
+            continue
+        try:
+            out[name] = [shape(r) for u in urls for r in parse_poly(poly_text(u, get))]
+        except OSError as e:
+            if name not in old:
+                raise
+            print('%s: %s - the previous outline' % (name, e), file=sys.stderr, flush=True)
+            out[name] = old[name]
+            if not isinstance(e, urllib.error.HTTPError) or e.code >= 500:
+                down |= sites
     return out
 
 
@@ -76,8 +93,12 @@ def poly_text(pbf_url, get):
 
 
 def main(argv):
+    old = {}
+    if len(argv) > 1 and os.path.exists(argv[1]):
+        with open(argv[1], encoding='utf-8') as f:
+            old = json.load(f)
     with open(argv[0], 'w', encoding='utf-8') as f:
-        json.dump(outlines(make_region.regions(), make_region.get), f, separators=(',', ':'))
+        json.dump(outlines(make_region.regions(), make_region.get, old), f, separators=(',', ':'))
 
 
 if __name__ == '__main__':

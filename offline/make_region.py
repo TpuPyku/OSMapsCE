@@ -185,7 +185,7 @@ def tries(do, url):
         except OSError as e:   # (HTTPError, URLError, a reset, a timeout)
             if (isinstance(e, urllib.error.HTTPError) and e.code < 500) or n == kTries - 1:
                 raise
-            print('%s: %s - again in %d s' % (url, e, pause(n)), flush=True)
+            print('%s: %s - again in %d s' % (url, e, pause(n)), file=sys.stderr, flush=True)   # (stdout: the workflow's list)
             time.sleep(pause(n))
 
 

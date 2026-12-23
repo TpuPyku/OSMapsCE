@@ -2,6 +2,7 @@
 
     python -m unittest discover -s offline/test      (quality.bat runs it under coverage)
 """
+import contextlib
 import gzip
 import io
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import make_graph    # noqa: E402
 import make_layers   # noqa: E402
+import make_outlines   # noqa: E402
 import make_parklines   # noqa: E402
 import make_region   # noqa: E402
 import make_search   # noqa: E402
@@ -980,6 +983,47 @@ class Tools(unittest.TestCase):
                                                           if (12, x, y) in tiles})
         self.assertIn((11, 50, 50), got)
         self.assertNotIn((11, 69, 69), got)
+
+    def test_retries_not_on_stdout(self):
+        """2026-12-21: a 502's "again in 60 s" went into the list of regions the workflow reads - no region was built."""
+        answers = [urllib.error.HTTPError('u', 502, 'Bad Gateway', {}, None), 'page']
+
+        def do():
+            a = answers.pop(0)
+            if isinstance(a, Exception):
+                raise a
+            return a
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(make_region.time, 'sleep'), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(make_region.tries(do, 'u'), 'page')
+        self.assertEqual(out.getvalue(), '')
+        self.assertIn('502', err.getvalue())
+
+    def test_outlines_kept_when_a_source_is_down(self):
+        """2026-12-21: Geofabrik not reached - the previous outlines, its other regions not even asked; a region
+        never had: the error."""
+        poly = 'a\n1\n 40 50\n 42 50\n 42 52\nEND\nEND\n'
+        g = 'https://download.geofabrik.de/europe/%s-latest.osm.pbf'
+        regions = {'a': g % 'a', 'b': [g % 'b'], 'c': 'http://download.openstreetmap.fr/extracts/c-latest.osm.pbf',
+                   'd': 'http://download.openstreetmap.fr/extracts/d-latest.osm.pbf'}
+        old = {k: [[[1, 2]]] for k in 'abd'}
+        asked = []
+
+        def get(url):
+            asked.append(url)
+            if 'geofabrik' in url:
+                raise urllib.error.URLError('Network is unreachable')
+            if url.endswith('/d.poly'):
+                raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
+            return poly
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = make_outlines.outlines(regions, get, old)
+            self.assertEqual([got[k] for k in 'abd'], [old[k] for k in 'abd'])
+            self.assertEqual(len(got['c'][0]), 3)
+            self.assertEqual(sum('geofabrik' in u for u in asked), 1)
+            self.assertEqual(sum('openstreetmap.fr' in u for u in asked), 2)   # (a 404: its site is up)
+            with self.assertRaises(urllib.error.URLError):
+                make_outlines.outlines(regions, get, {'b': old['b']})
 
     def test_region_rings(self):
         """A region's outline from its extracts' .poly (openstreetmap.fr's polygons/ tree); across 180 degrees
