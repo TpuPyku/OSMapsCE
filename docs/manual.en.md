@@ -116,6 +116,31 @@ There are regions of Russia, the CIS countries, Estonia, Latvia, Lithuania, Pola
 Czechia, Slovakia and Hungary. Maps are rebuilt every week, in Yandex's storage (Object Storage, reachable even with
 the mobile internet's white lists) and on our own server. Since 18.12.2026 there are no copies on Yandex Disk.
 
+### "Онлайн" (Online) or "Оффлайн" (Offline): why and how to switch
+
+A downloaded region does not change the map type by itself: after installation it is "Онлайн", and without internet
+that type shows only the places you have already looked at. To see the downloaded map, switch the type once:
+
+1. "НАСТРОЙКИ" (Settings) → the "Карта" (Map) row, the "КАРТЫ" (Maps) button.
+2. In the "Вид" (Type) row choose "Оффлайн" with an arrow. The choice is remembered.
+
+| | "Онлайн" (Online) | "Оффлайн" (Offline) |
+|---|---|---|
+| What it is | ready pictures from the OpenStreetMap site | a map the app draws itself |
+| Without internet | only the places already looked at | the whole downloaded region |
+| Internet | needed for every new place | not needed for the map in a downloaded region; elsewhere the map is loaded over the internet |
+| At night | a darkened picture | its own night colors |
+| A turned map | the names turn with it | the names stay upright |
+| Language of names | the local one | the app's language |
+| 3D buildings and detail | no | yes |
+
+For driving, choose "Оффлайн" and download your regions: the map does not depend on the connection. "Онлайн" suits you
+if no regions are downloaded but there is internet, or if you prefer the look of the OpenStreetMap map.
+
+Search, routes and the layers of a downloaded region work in both types: there is no need to switch the map for them.
+Traffic always needs internet. "Нет карты этой области" (No map for this area) in the "Оффлайн" type means that the
+region is not downloaded and there is no connection.
+
 ### Where the maps are
 
 The maps are in the `OSMapsData` folder in the root of any volume of the device or next to the app
