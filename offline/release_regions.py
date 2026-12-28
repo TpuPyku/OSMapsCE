@@ -11,9 +11,11 @@ Actions - .github/workflows/maps.yml; the tiles are not ours: the PC app cuts th
     python release_regions.py trunk <catalog.json> <trunk.zip>
                                                    the trunk roads' build into the catalog (trunk {zip, size, date})
 
-With YANDEX_DISK_TOKEN set (the user 2026-10-30: GitHub's downloads slow) "build" also cuts the region's tiles out of
-Protomaps' build and puts the region whole (graph, search, tiles) on the owner's Yandex Disk, DISK/<name>.zip - the
-big files stored, not deflated (OSMapsCE unpacks them piece by piece: no memory for them whole); its entry's "full".
+With a store's secrets (store: the bucket, else the own server) "build" also cuts the region's tiles out of
+Protomaps' build and puts the region whole (graph, search, tiles) there, <name>.zip - the big files stored, not
+deflated (OSMapsCE unpacks them piece by piece: no memory for them whole); its entry's "full". With the bucket the own
+server gets a copy too (mirror: the user 2026-12-18 - kept for the EU's users); Yandex Disk no more (the user
+2026-12-18: the bucket instead).
 
 A catalog entry: name, date (the OSM extract's), zip, size, bbox (minLon, minLat, maxLon, maxLat: the road graph's
 bounds, for the tiles' cut). The release: the tag "maps" (a pre-release: never the program's latest), its assets
@@ -34,7 +36,6 @@ import make_region
 import pmextract
 import s3store
 import sftpstore
-import yadisk
 
 ASSETS = 'https://github.com/TpuPyku/OSMapsCE/releases/download/maps/'
 FILES = ('route.grf', 'search.idx', 'layers.lay', 'parking.lay', 'region.txt')   # (parking.lay: Moscow's alone)
@@ -193,31 +194,37 @@ def upload_zip(disk, name, path):
 
 
 def up_also(also, name, path):
-    """The archive onto the disk as well, kept here for the own server after; a refusal told, not raised."""
+    """The archive onto the mirror as well, kept here for the store after; there - True; a refusal told, not
+    raised."""
     if not also:
-        return
+        return False
     try:
         also.upload('%s/%s' % (DISK, name), path)
-    except (OSError, yadisk.DiskError) as e:
-        print('%s: onto Yandex Disk too - not taken (%s)' % (name, e))
+        return True
+    except (OSError, sftpstore.StoreError) as e:
+        print('%s: onto the mirror too - not taken (%s)' % (name, e))
+        return False
 
 
-def disk_copies(cat, listing):
-    """The disk's copies into the catalog (the user 2026-11-12: the apps offer both sources, the disk's dated):
-    each region's and the overview's disk = {size, date} by the public folder's listing (yadisk.public_listing)."""
-    for e in cat.get('regions', []) + ([cat['overview']] if cat.get('overview') else []):
-        e.pop('disk', None)
-        if e.get('zip') in listing:
-            e['disk'] = listing[e['zip']]
-    return cat
-
-
-def placed(store, whole):
-    """A whole archive's entry, told it is on the own server ("files": True; the user 2026-11-09 - the regions not
-    rebuilt since keep the disk's)."""
-    if store.KEY == 'files':
-        whole['files'] = True
+def placed(whole, mirrored):
+    """A whole archive's entry, told it is in the store ("files": True) and on the mirror ("mirror": True)."""
+    whole['files'] = True
+    if mirrored:
+        whole['mirror'] = True
     return whole
+
+
+def swapped(cat):
+    """The catalog for the mirror itself: its "files" the mirror's and its "mirror" the store's, each entry's marks too
+    (OSMapsCE before 2.4.261217 knows only "files": from the own server's catalog - the own server's zips)."""
+    out = json.loads(json.dumps(cat))
+    for e in [r.get('full', {}) for r in out.get('regions', [])] + [out.get('overview', {})]:
+        e['files'], e['mirror'] = e.get('mirror'), e.get('files')
+        for k in ('files', 'mirror'):
+            if not e[k]:
+                del e[k]
+    out['files'], out['mirror'] = cat.get('mirror'), cat.get('files')
+    return out
 
 
 def one_side(rings):
@@ -241,7 +248,7 @@ def region_rings(urls, get=None):
 
 def build_full(entry, folder, dist, get_bytes, day, disk, rings=None, also=None):
     """The region whole up (its tiles cut now: its outline's, rings - else its box's), its entry told: full = {zip,
-    size, tiles}; also - Yandex Disk too (the schedule's run: also_disk), its refusal (the upload limit) only told."""
+    size, tiles}; also - the mirror too (mirror), its refusal only told."""
     tiles = os.path.join(folder, 'tiles.vtp')
     t0 = time.time()
     # z15 whole for now (the user 2026-11-11): the released OSMapsCE draws z15+ from the z15 tile; with the release
@@ -254,8 +261,8 @@ def build_full(entry, folder, dist, get_bytes, day, disk, rings=None, also=None)
         info = f.read() + 'tiles=%s\n' % day
     zpath = os.path.join(dist, entry['name'] + '.full.zip')
     stored_zip(zpath, folder, present(folder, ('route.grf', 'search.idx', 'layers.lay', 'parking.lay', 'tiles.vtp')), info)
-    up_also(also, entry['zip'], zpath)
-    entry['full'] = placed(disk, {'zip': entry['zip'], 'size': upload_zip(disk, entry['zip'], zpath), 'tiles': day})
+    mirrored = up_also(also, entry['zip'], zpath)
+    entry['full'] = placed({'zip': entry['zip'], 'size': upload_zip(disk, entry['zip'], zpath), 'tiles': day}, mirrored)
     print('%s: zip %.0f MB up in %.0f s' % (entry['name'], entry['full']['size'] / 1e6, time.time() - t0))
     with open(os.path.join(dist, entry['name'] + '.json'), 'w', encoding='utf-8') as f:
         json.dump(entry, f)
@@ -263,8 +270,10 @@ def build_full(entry, folder, dist, get_bytes, day, disk, rings=None, also=None)
 
 
 def publish_disk(dist, disk, get_bytes, day, also=None):
-    """The overview's pack up (maps_app's: z0-8 inside the regions' borders, and the trunk roads' graph), the folder
-    public; the catalog in dist told: disk (the folder's public link), overview = {zip, size, tiles, date}."""
+    """The overview's pack up (maps_app's: z0-8 inside the regions' borders, and the trunk roads' graph); the catalog
+    in dist told: files (the store's folder), mirror (the mirror's), overview = {zip, size, tiles, date}. The catalog
+    and the outlines go up too (the user 2026-11-22: GitHub's storage, some of its addresses, out of reach by TLS 1.2;
+    2026-12-18: the PC app with the white lists) - onto the mirror its own catalog (swapped)."""
     import maps_app   # (its overview: one cut for the app and the release)
     path = os.path.join(dist, 'catalog.json')
     with open(path, encoding='utf-8') as f:
@@ -278,26 +287,38 @@ def publish_disk(dist, disk, get_bytes, day, also=None):
             info = f.read()
         zpath = os.path.join(dist, 'overview.zip')
         stored_zip(zpath, folder, ('overview.vtp', 'trunk.grf') if graph else ('overview.vtp',), info, ('trunk.grf',))
-        up_also(also, 'overview.zip', zpath)
-        cat['overview'] = placed(disk, {'zip': 'overview.zip', 'size': upload_zip(disk, 'overview.zip', zpath),
-                                        'tiles': day})
+        mirrored = up_also(also, 'overview.zip', zpath)
+        cat['overview'] = placed({'zip': 'overview.zip', 'size': upload_zip(disk, 'overview.zip', zpath),
+                                  'tiles': day}, mirrored)
         if graph:
             cat['overview']['date'] = maps_app.trunk_date(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    cat[disk.KEY] = disk.publish(DISK)
+    cat['files'] = disk.publish(DISK)
+    cat.pop('mirror', None)
     if also:
-        cat[also.KEY] = also.publish(DISK)
-    if cat.get('disk'):   # the disk's copies, by its public folder (no token needed)
-        try:
-            disk_copies(cat, yadisk.public_listing(cat['disk']))
-        except (OSError, ValueError, yadisk.DiskError) as e:
-            print('disk listing: %s' % e)
+        cat['mirror'] = also.publish(DISK)
     with open(path, 'w', encoding='utf-8') as f:
         json.dump(cat, f, ensure_ascii=False)
-    if disk.KEY == 'files':   # the catalog on the own server too (the user 2026-11-22: GitHub's storage, some of its
-        disk.upload('catalog.json', path)   # addresses, out of reach by TLS 1.2 - OSMapsCE asks the server first)
+    put_lists(dist, disk, also, cat)
     return cat
+
+
+def put_lists(dist, disk, also, cat):
+    """The catalog and the outlines (if made) into the store and onto the mirror - its catalog swapped."""
+    outlines = os.path.join(dist, 'outlines.json')
+    disk.upload('catalog.json', os.path.join(dist, 'catalog.json'))
+    if os.path.exists(outlines):
+        disk.upload('outlines.json', outlines)
+    if not also:
+        return
+    mine = os.path.join(dist, 'mirror', 'catalog.json')
+    os.makedirs(os.path.dirname(mine), exist_ok=True)
+    with open(mine, 'w', encoding='utf-8') as f:
+        json.dump(swapped(cat), f, ensure_ascii=False)
+    for name, file in (('catalog.json', mine), ('outlines.json', outlines)):
+        if os.path.exists(file):
+            up_also(also, name, file)
 
 
 def trunk_into(cat_path, zpath):
@@ -318,6 +339,7 @@ def kept(previous, built, known):
     2026-10-29: "Украина:" off the oblasts - not only those rebuilt)."""
     out = [e for e in (previous or {'regions': []})['regions'] if e['name'] not in built and e['name'] in known]
     for e in out:
+        e.pop('disk', None)   # (Yandex Disk's copies: no more, the user 2026-12-18)
         if 'title' in e:
             e['title'] = title(e['name'])
         if far(e['name']):
@@ -337,7 +359,7 @@ def catalog(dist, previous=None, known=()):
     entries += kept(previous, built, known)
     cat = {'version': 1, 'made': time.strftime('%Y-%m-%d', time.gmtime()),
            'regions': sorted(entries, key=lambda e: e['name'])}
-    for k in ('files', 'disk', 'overview', 'trunk'):   # (a run without the disk / the trunk roads: the previous ones')
+    for k in ('files', 'mirror', 'overview', 'trunk'):   # (a run without the store / the trunk roads: the previous ones')
         if previous and k in previous:
             cat[k] = previous[k]
     with open(os.path.join(dist, 'catalog.json'), 'w', encoding='utf-8') as f:
@@ -347,22 +369,20 @@ def catalog(dist, previous=None, known=()):
 
 def store(env, folder):
     """Where the regions whole go: the bucket in Yandex Object Storage when its key is a secret (the user 2026-12-16:
-    reachable with the mobile internet's white lists), else the maps' own server (the user 2026-11-09: Yandex Disk's
-    upload limit ran out), else Yandex Disk with its token, else None (the release's graphs alone)."""
-    own = s3store.from_env(env) or sftpstore.from_env(env, folder)
-    if own or not env.get('YANDEX_DISK_TOKEN'):
-        return own
-    return yadisk.Disk(env['YANDEX_DISK_TOKEN'])
+    reachable with the mobile internet's white lists), else the maps' own server, else None (the release's graphs
+    alone)."""
+    return s3store.from_env(env) or sftpstore.from_env(env, folder)
 
 
-def also_disk(env):
-    """Yandex Disk as well as the own server: only on the schedule's run (MAPS_DISK_TOO, the user 2026-11-12: its
-    upload limit - twice a month), with its token."""
-    own = (env.get('MAPS_SSH_KEY') and env.get('MAPS_HOST')) or env.get('YC_S3_BUCKET')   # (without a store the
-    # disk is the store itself)
-    if not env.get('MAPS_DISK_TOO') or not env.get('YANDEX_DISK_TOKEN') or not own:
+def mirror(env, folder):
+    """The own server as well as the bucket (the user 2026-12-18: kept for the EU's users), its catalog key "mirror";
+    None without both."""
+    if not env.get('YC_S3_BUCKET'):
         return None
-    return yadisk.Disk(env['YANDEX_DISK_TOKEN'])
+    own = sftpstore.from_env(env, folder)
+    if own:
+        own.KEY = 'mirror'
+    return own
 
 
 def main(argv):
@@ -375,14 +395,14 @@ def main(argv):
             build = pmextract.latest_build()
             entry = build_full(entry, os.path.join(make_region.WORK, 'data', argv[1]), argv[2],
                                pmextract.http_bytes(build), build_day(build), up,
-                               region_rings(make_region.regions()[argv[1]]), also_disk(os.environ))
+                               region_rings(make_region.regions()[argv[1]]), mirror(os.environ, tempfile.mkdtemp()))
         print(entry)
     elif argv[0] == 'trunk':
         trunk_into(argv[1], argv[2])
     elif argv[0] == 'disk':
         build = pmextract.latest_build()
         publish_disk(argv[1], store(os.environ, tempfile.mkdtemp()), pmextract.http_bytes(build), build_day(build),
-                     also_disk(os.environ))
+                     mirror(os.environ, tempfile.mkdtemp()))
     else:
         catalog(argv[1], json.load(open(argv[2], encoding='utf-8')) if len(argv) > 2 else None, make_region.regions())
 

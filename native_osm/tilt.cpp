@@ -36,6 +36,12 @@ void TiltFog(const Tilt& t, double sy, bool night, unsigned char rgb[3])
         rgb[i] = night ? 0 : (unsigned char)(kCream[i] + (kSky[i] - kCream[i]) * a + 0.5);
 }
 
+double TiltAhead(const Tilt& t, double sy)
+{
+    double fy, k, fade;
+    return TiltRow(t, sy, &fy, &k, &fade) ? t.cf - fy : t.fog;
+}
+
 void TiltProject(const Tilt& t, double fx, double fy, double* sx, double* sy)
 {
     double v = t.cf - fy, r = t.rc * t.f / (v + t.f);

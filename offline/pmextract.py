@@ -283,21 +283,38 @@ def layer_head(layer):
     return name, [v for f, v in fl if f == 3], [dict(fields(v)).get(1) for f, v in fl if f == 4]
 
 
-def slim_layer(layer, raw):
-    """The layer's bytes slim (b'': none left)."""
+def kept_layer(layer, raw, rule):
+    """The layer by rule(its name): True - whole (raw), False - none (b''), or a test of a feature's kinds."""
     name, keys, vals = layer_head(layer)
-    drop = unwanted(name)
-    if name in DROP_LAYERS:
-        return b''
-    if not drop:
+    keep = rule(name)
+    if keep is True or keep is False:
+        return raw if keep else b''
+    return kept_features(layer, raw, keys, vals, keep)
+
+
+def kept_features(layer, raw, keys, vals, keep):
+    """The layer with the features whose kinds keep() passes (raw: all of them; b'': none)."""
+    kept = [r for f, v, r in spans(layer) if f != 2 or keep(feature_kinds(v, keys, vals))]
+    if len(kept) == sum(1 for _ in spans(layer)):
         return raw
-    kept = [r for f, v, r in spans(layer) if f != 2 or not drop(feature_kinds(v, keys, vals))]
     left = any(f == 2 for f, _, _ in spans(b''.join(kept)))
     return length_field(3, b''.join(kept)) if left else b''
 
 
+def kept_layers(tile, rule):
+    return b''.join(kept_layer(v, r, rule) if f == 3 else r for f, v, r in spans(tile))
+
+
+def slim_rule(name):
+    """A layer's part kept slim (kept_layer's rule)."""
+    drop = unwanted(name)
+    if name in DROP_LAYERS:
+        return False
+    return (lambda kinds: not drop(kinds)) if drop else True
+
+
 def slim(tile):
-    return b''.join(slim_layer(v, r) if f == 3 else r for f, v, r in spans(tile))
+    return kept_layers(tile, slim_rule)
 
 
 # ---- the deepest zoom's tiles of a pack (z15): the house numbers only - the map itself drawn from z14 there (vtile.cpp;
@@ -305,21 +322,15 @@ def slim(tile):
 NUMBER_LAYERS = {b'housenumber'}   # (OpenMapTiles' own layer: kept whole)
 
 
-def numbers_layer(layer, raw):
-    name, keys, vals = layer_head(layer)
+def numbers_rule(name):
+    """A layer's house numbers (kept_layer's rule): the numbers' layer whole, the buildings with an address."""
     if name in NUMBER_LAYERS:
-        return raw
-    if name != b'buildings':
-        return b''
-    kept = [r for f, v, r in spans(layer) if f != 2 or b'address' in feature_kinds(v, keys, vals)]
-    if len(kept) == sum(1 for _ in spans(layer)):
-        return raw
-    left = any(f == 2 for f, _, _ in spans(b''.join(kept)))
-    return length_field(3, b''.join(kept)) if left else b''
+        return True
+    return (lambda kinds: b'address' in kinds) if name == b'buildings' else False
 
 
 def numbers(tile):
-    return b''.join(numbers_layer(v, r) if f == 3 else r for f, v, r in spans(tile))
+    return kept_layers(tile, numbers_rule)
 
 
 def http_bytes(url):

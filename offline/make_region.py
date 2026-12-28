@@ -123,7 +123,7 @@ def regions(get=get):
 
 # A source not reached: tried again after a pause growing 1, 2, 4 min, then 5 min each - about 27 minutes in all
 # (2026-11-16: Geofabrik refused some runners; 2026-11-30: four runners did not reach it for the old 4 minutes)
-kTries, kPause, kPauseMax = 8, 60, 300
+kTries, kPause, kPauseMax = int(os.environ.get('MAPS_TRIES', 8)), 60, 300   # (the workflow's first pass: fewer)
 
 
 def pause(n):

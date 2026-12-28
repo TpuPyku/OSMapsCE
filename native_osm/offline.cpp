@@ -414,19 +414,22 @@ bool HierAllows(int tier, int nearM, int hier)
 // A turn's time by its sharpness, as OSRM's car profile (the user 2026-11-09, Khodynka: with turns free a service loop
 // with a hairpin beat the straight road beside it): tenths of a second; the moves' integer vectors (no FPU on the unit),
 // the angle's class by the tangents of 30 and 60 degrees (x 1000).
-int TurnCostDs(int x1, int y1, int x2, int y2)
+static int AngleCostDs(__int64 dot, __int64 cr)   // by the moves' dot and cross (|cr|) products
 {
-    __int64 dot = (__int64)x1 * x2 + (__int64)y1 * y2, cr = (__int64)x1 * y2 - (__int64)y1 * x2;
-    if (cr < 0)
-        cr = -cr;
-    if ((!x1 && !y1) || (!x2 && !y2))
-        return 0;
     if (dot > 0)
         return cr * 1000 < dot * 577 ? 0 : cr * 1000 < dot * 1732 ? 5 : 20;
     if (dot == 0)
         return 20;
     dot = -dot;   // from the way back: over 60 degrees off it - under 120 turned
     return cr * 1000 > dot * 1732 ? 45 : cr * 1000 > dot * 577 ? 65 : 200;
+}
+
+int TurnCostDs(int x1, int y1, int x2, int y2)
+{
+    if ((!x1 && !y1) || (!x2 && !y2))
+        return 0;
+    __int64 dot = (__int64)x1 * x2 + (__int64)y1 * y2, cr = (__int64)x1 * y2 - (__int64)y1 * x2;
+    return AngleCostDs(dot, cr < 0 ? -cr : cr);
 }
 
 // Off a road that goes on, onto another (the user 2026-11-14: Щёлковское шоссе -> "Щёлковское шоссе (дублёр)" and back
@@ -1072,13 +1075,18 @@ static const char* MergeKind(const Turn& t, const char** mod)
 // alike told, keep left / right, whichever is the straighter): told, unless our road goes on by its name and the other
 // is another one.
 enum { kSharpTurn = 60, kForkTurn = 35 };
+static bool IsFork(const Turn& t)
+{
+    return t.rivals && t.rivalMin < kForkTurn && fabs(t.turn) < kForkTurn;
+}
+
 static bool GoesOn(const Turn& t)
 {
     bool sameRoad = t.g->name == t.p->name && Named(*t.g);
     bool gentle = fabs(t.turn) < kSharpTurn;
     if (!t.alts)
         return gentle || sameRoad;
-    if (t.rivals && t.rivalMin < kForkTurn && fabs(t.turn) < kForkTurn)
+    if (IsFork(t))
         return sameRoad && t.rivalName != t.g->name;
     bool obvious = fabs(t.turn) <= t.rivalMin + 10;
     return obvious && gentle && (sameRoad || fabs(t.turn) < 35);
@@ -1237,6 +1245,16 @@ bool OfflineRoadAt(int lat, int lon, double maxM, char* name, int cap)
     return true;
 }
 
+// The course along the snapped road, the way of it the car's (within 90 degrees of its course)
+static void AlongRoad(const Snap& s, double* course)
+{
+    if (EdgePts(s.from, s.e, s_pts, kPtsCap) <= s.seg + 1)
+        return;
+    double b = SegBearing(s_pts + s.seg * 2), d = fmod(*course - b + 540, 360) - 180;
+    b = d > 90 || d < -90 ? b + 180 : b;
+    *course = b < 0 ? b + 360 : b >= 360 ? b - 360 : b;
+}
+
 int OfflineSnapFix(int* lat, int* lon, double* course, double maxM, double tolDeg)
 {
     if (!OffTryUse())
@@ -1251,11 +1269,8 @@ int OfflineSnapFix(int* lat, int* lon, double* course, double maxM, double tolDe
         if (SnapNear(*lat, *lon, &s) && s.distM <= maxM) {
             *lat = s.lat;
             *lon = s.lon;
-            if (tolDeg >= 0 && EdgePts(s.from, s.e, s_pts, kPtsCap) > s.seg + 1) {   // the road's way, the car's side
-                double b = SegBearing(s_pts + s.seg * 2), d = fmod(*course - b + 540, 360) - 180;
-                b = d > 90 || d < -90 ? b + 180 : b;
-                *course = b < 0 ? b + 360 : b >= 360 ? b - 360 : b;
-            }
+            if (tolDeg >= 0)
+                AlongRoad(s, course);
             moved = 1;
         }
         s_snapCourse = -1;

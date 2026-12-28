@@ -73,18 +73,16 @@ static void LoadRu()
 
 enum { RU_PLACES, RU_STREETS, RU_POIS };
 
+static DWORD KeyOf(const SRu& r)   // (OffBelow's)
+{
+    return r.at;
+}
+
 static const SRu* Ru(int table, DWORD at)   // row at's Russian names, NULL: none
 {
     const SRu* r = s_x.ru[table];
-    DWORD lo = 0, hi = s_x.nru[table];
-    while (lo < hi) {
-        DWORD mid = (lo + hi) / 2;
-        if (r[mid].at < at)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return lo < s_x.nru[table] && r[lo].at == at ? &r[lo] : NULL;
+    DWORD i = OffBelow(r, s_x.nru[table], at);
+    return i < s_x.nru[table] && r[i].at == at ? &r[i] : NULL;
 }
 
 // The index of the region at a point: loaded; false = none.
@@ -458,6 +456,11 @@ static bool Answer(const Hit* hits, int n, char** body, int* len)   // Photon's 
 
 enum { kHits = 32 };
 
+static bool PlaceMatch(const char* norm, const char* ru, const Query& q)   // by its name or its Russian one ("": none)
+{
+    return Match(norm, q) || (*ru && Match(ru, q));
+}
+
 // Places: an exact name first (by size), then the words' matches; none when a house is asked.
 static void FindPlaces(const Query& q, int lat, int lon, Hit* hits, int* n)
 {
@@ -467,7 +470,7 @@ static void FindPlaces(const Query& q, int lat, int lon, Hit* hits, int* n)
         const SPlace& p = s_x.places[i];
         const SRu* r = Ru(RU_PLACES, i);
         const char* ru = r && r->norm ? S(r->norm) : "";
-        if (!Match(S(p.norm), q) && !(*ru && Match(ru, q)))
+        if (!PlaceMatch(S(p.norm), ru, q))
             continue;
         Hit x = { H_PLACE, p.lat, p.lon, p.name, 0xFFFFFFFF, 0, 0, 0, 0, r };
         bool exact = !strcmp(S(p.norm), q.all) || !strcmp(ru, q.all);

@@ -9,6 +9,7 @@
 #include "lanes.h"
 #include "geocode.h"
 #include "translit.h"
+#include "aspect.h"
 
 static int s_failed, s_checks;
 
@@ -89,6 +90,25 @@ static void TestLang()
     Check(Tr(g) == g, "the order changed: dropped");
     Check(!wcscmp(Tr(L"%d%% f"), L"%d%% f ok"), "%% is no argument");
 
+    // a format ends at its letter (a-z, A-Z; l, h a length): what follows it is text
+    n = Load("%zA a\t%zB a\n"
+             "%aX b\t%aY b\n"
+             "%ZA c\t%ZB c\n"
+             "%Az d\t%Ay d\n"
+             "%%d e\t%%s e\n"
+             "%5d f\t%5s f\n"
+             "%ld g\t%lu g\n"
+             "%hd h\t%hu h\n"
+             "#x\tcomment\n"
+             "a#\tb#\n");
+    Check(n == 6, "formats: the letters' ends, %% passed over, the lengths l, h, digits; a comment with a tab");
+    Check(!wcscmp(Tr(L"a#"), L"b#"), "a # inside a line: a pair");
+    Check(!wcscmp(Tr(L"%%d e"), L"%%s e"), "%%d: no format");
+    const wchar_t* ld = L"%ld g";
+    Check(Tr(ld) == ld, "%ld into %lu: dropped");
+    n = Load("#name A name longer than its room\nk\tv\n");
+    Check(n == 1 && !wcscmp(LangName(), L"A name longer than its "), "a long name: cut to its room");
+
     // many lines: a table that holds them all, or stops without harm
     enum { kLines = 3000 };
     static char big[kLines * 24];
@@ -96,13 +116,79 @@ static void TestLang()
     for (int i = 0; i < kLines; i++)
         at += sprintf(big + at, "k%d\tv%d\n", i, i);
     n = LangFromBytes(big, at);
-    Check(n > 0 && n <= kLines, "too many lines: no harm");
+    Check(n == 900, "too many lines: the first 900 (kMaxKept) kept");
     Check(!wcscmp(Tr(L"k1"), L"v1"), "the first ones found");
     Check(n == 0 || Load("#name Y\nk\tv\n") == 1, "loaded again");
     LangOff();
     Check(Tr(key) == key, "off: Russian again");
     Check(LangFromBytes("", 0) == 0, "an empty file");
     LangOff();
+}
+
+// A file of Lang\ beside the exe (LangInit's folder); NULL text: deleted.
+static void LangFile(const char* name, const char* text)
+{
+    char path[MAX_PATH];
+    GetModuleFileNameA(NULL, path, MAX_PATH);
+    strcpy(strrchr(path, '\\') + 1, "Lang");
+    CreateDirectoryA(path, NULL);
+    strcat(path, "\\");
+    strcat(path, name);
+    if (!text) {
+        DeleteFileA(path);
+        return;
+    }
+    FILE* f = fopen(path, "wb");
+    fputs(text, f);
+    fclose(f);
+}
+
+// The languages' files (LangInit, LangStep): the one of the ini on, the others read when chosen, Russian among them;
+// a code of 1-7 letters.
+static void TestLangFiles()
+{
+    const char* map = "\xD0\x9A\xD0\xB0\xD1\x80\xD1\x82\xD0\xB0";   // Карта
+    char text[64];
+    sprintf(text, "#name Seven\n%s\tS\n", map);
+    LangFile("abcdefg.txt", text);
+    LangFile("abcdefgh.txt", text);
+    LangFile(".txt", text);
+    sprintf(text, "%s\tKarte\n", map);   // no name: the file's
+    LangFile("de.txt", text);
+    sprintf(text, "\xEF\xBB\xBF#name English\r\n%s\tMap\r\n", map);
+    LangFile("en.txt", text);
+    LangFile("xx.txt", "");
+    sprintf(text, "# Zed\n#name Zed\n%s\tZ\n", map);
+    LangFile("z.txt", text);
+    LangInit("en");
+    const wchar_t* key = L"Карта";
+    Check(!strcmp(LangCode(), "en") && !wcscmp(LangName(), L"English") && !wcscmp(Tr(key), L"Map"),
+          "lang files: the ini's one on");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "de") && !wcscmp(LangName(), L"de") && !wcscmp(Tr(key), L"Karte"),
+          "lang files: no name in the file - its file's");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "abcdefg") && !wcscmp(LangName(), L"Seven") && !wcscmp(Tr(key), L"S"),
+          "lang files: the first, a code of 7 (8 and none: no language)");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "") && !wcscmp(LangName(), L"Русский") && Tr(key) == key, "lang files: before the first - Russian");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), "z") && !wcscmp(LangName(), L"Zed") && !wcscmp(Tr(key), L"Z"),
+          "lang files: back from Russian - the last, a code of 1");
+    LangStep(-1);
+    Check(!strcmp(LangCode(), ""), "lang files: an empty file - Russian");
+    LangStep(1);
+    Check(!strcmp(LangCode(), "abcdefg"), "lang files: on from Russian - the first");
+    LangStep(1);
+    LangStep(1);
+    Check(!strcmp(LangCode(), "en") && !wcscmp(Tr(key), L"Map"), "lang files: one read before - kept");
+    LangFile("xx.txt", NULL);
+    LangStep(1);
+    Check(!strcmp(LangCode(), ""), "lang files: its file gone - Russian");
+    LangOff();
+    const char* files[] = { "abcdefg.txt", "abcdefgh.txt", ".txt", "de.txt", "en.txt", "z.txt" };
+    for (int i = 0; i < 6; i++)
+        LangFile(files[i], NULL);
 }
 
 // The recent addresses of "Куда едем?" (the user 2026-11-21): the newest first, at most kRecentMax, the same place
@@ -496,6 +582,144 @@ static void TestTranslit()
     TestTranslitCases();
 }
 
+// ---- aspect.h: the unit's pixels wider than tall - round and square things drawn narrower about their middle
+
+static void TestAspectPure()
+{
+    Check(AspAround(110, 100, true) == 109 && AspAround(90, 100, true) == 91, "aspect: 10 px off the centre: 9");
+    Check(AspAround(100, 100, true) == 100, "aspect: the centre stays");
+    Check(AspAround(160, 100, true) == 154 && AspAround(40, 100, true) == 46, "aspect: 60 px: 54 either side");
+    Check(AspAround(160, 100, false) == 160, "aspect off: as it was");
+    RECT r = { 100, 5, 160, 65 }, n = AspRect(r, true), o = AspRect(r, false);
+    Check(n.left == 103 && n.right == 157 && n.top == 5 && n.bottom == 65, "aspect: a 60 px box 54 wide, centred, as tall");
+    Check(o.left == 100 && o.right == 160, "aspect off: the box as it was");
+    Check(AspDisc(60, 60, 60, true) && AspDisc(58, 58, 60, true), "a square, its corners meeting: a disc");
+    Check(!AspDisc(60, 60, 59, true), "corners short of meeting: a rounded square");
+    Check(!AspDisc(60, 58, 60, true) && !AspDisc(58, 60, 60, true), "not square: no disc");
+    Check(!AspDisc(60, 60, 60, false), "aspect off: no disc to narrow");
+}
+
+static int Drawn(const unsigned short* row, int w, unsigned short c, int* first)
+{
+    int n = 0;
+    *first = -1;
+    for (int x = 0; x < w; x++)
+        if (row[x] == c) {
+            if (*first < 0)
+                *first = x;
+            n++;
+        }
+    return n;
+}
+
+// The GDI's shapes narrowed (aspect.cpp): drawn black on white into a DIB, the box of what was drawn
+struct Canvas {
+    HDC dc;
+    HBITMAP bmp;
+    HGDIOBJ old;
+    unsigned long* px;
+    enum { N = 120 };
+    Canvas()
+    {
+        BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), N, -N, 1, 32, BI_RGB } };
+        dc = CreateCompatibleDC(NULL);
+        bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&px, NULL, 0);
+        old = SelectObject(dc, bmp);
+        memset(px, 0xFF, N * N * 4);
+        SelectObject(dc, GetStockObject(BLACK_BRUSH));
+        SelectObject(dc, GetStockObject(BLACK_PEN));
+    }
+    ~Canvas()
+    {
+        SelectObject(dc, old);
+        DeleteObject(bmp);
+        DeleteDC(dc);
+    }
+    RECT Box()   // what was drawn: its left, top, right and bottom (past it); all 0: nothing
+    {
+        GdiFlush();
+        RECT b = { N, N, 0, 0 };
+        for (int y = 0; y < N; y++)
+            for (int x = 0; x < N; x++)
+                if ((px[y * N + x] & 0xFFFFFF) != 0xFFFFFF) {
+                    b.left = x < b.left ? x : b.left;
+                    b.top = y < b.top ? y : b.top;
+                    b.right = x + 1 > b.right ? x + 1 : b.right;
+                    b.bottom = y + 1 > b.bottom ? y + 1 : b.bottom;
+                }
+        if (b.right == 0)
+            SetRect(&b, 0, 0, 0, 0);
+        return b;
+    }
+};
+
+static bool BoxIs(const RECT& b, int l, int t, int r, int bt)
+{
+    if (b.left == l && b.top == t && b.right == r && b.bottom == bt)
+        return true;
+    printf("  the box drawn: %d %d %d %d, wanted %d %d %d %d\n", b.left, b.top, b.right, b.bottom, l, t, r, bt);
+    return false;
+}
+
+static void TestAspectGdi()
+{
+    bool was = g_asp;
+    g_asp = true;
+    {
+        Canvas c;
+        ABox(c.dc, Ellipse, 60, 39, 20, 82, 63);   // 43 x 43 about 60: 19 left, 20 right of it
+        Check(BoxIs(c.Box(), 41, 20, 80, 63), "ABox, Ellipse: a 43 px disc 39 wide, centred, as tall");
+    }
+    {
+        Canvas c;
+        ARoundRect(c.dc, 60, 30, 30, 90, 90, 60);
+        Check(BoxIs(c.Box(), 33, 30, 87, 90), "ARoundRect: a 60 px round box 54 wide");
+    }
+    {
+        Canvas c;
+        ABox(c.dc, Rectangle, 50, 40, 10, 61, 30);
+        Check(BoxIs(c.Box(), 41, 10, 60, 30), "ABox, Rectangle: 21 px about 50 (10 left, 11 right): 19");
+    }
+    {
+        Canvas c;
+        RECT r = { 20, 5, 80, 15 };
+        AFillRect(c.dc, 50, r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        Check(BoxIs(c.Box(), 23, 5, 77, 15), "AFillRect: 60 px about its middle: 54");
+    }
+    {
+        Canvas c;
+        POINT tri[3] = { { 60, 10 }, { 80, 50 }, { 40, 50 } };
+        APoly(c.dc, Polygon, 60, tri, 3);
+        Check(BoxIs(c.Box(), 42, 10, 79, 51), "APoly, Polygon: 40 px across: 36, the tip where it was");
+        Check(tri[1].x == 80, "APoly, Polygon: the caller's points left as they were");
+    }
+    {
+        Canvas c;
+        POINT l[2] = { { 30, 60 }, { 90, 60 } };
+        APoly(c.dc, Polyline, 60, l, 2);
+        Check(BoxIs(c.Box(), 33, 60, 87, 61), "APoly, Polyline: a 60 px line 54 long");
+    }
+    g_asp = false;
+    {
+        Canvas c;
+        ABox(c.dc, Ellipse, 60, 39, 20, 82, 63);
+        Check(BoxIs(c.Box(), 39, 20, 82, 63), "aspect off: ABox as Ellipse");
+    }
+    {
+        Canvas c;
+        POINT many[17];
+        for (int i = 0; i < 17; i++) {
+            many[i].x = 10 + i * 5;
+            many[i].y = i & 1 ? 20 : 40;
+        }
+        APoly(c.dc, Polyline, 60, many, 17);
+        Check(BoxIs(c.Box(), 0, 0, 0, 0), "APoly, Polyline: more than 16 points - none drawn");
+        APoly(c.dc, Polyline, 60, many, 16);
+        Check(BoxIs(c.Box(), 10, 20, 86, 41), "APoly, Polyline: 16 points drawn (off: as they are)");
+    }
+    g_asp = was;
+}
+
 int main()
 {
     TestGeoPaths();
@@ -507,7 +731,10 @@ int main()
     TestStart();
     TestSegPick();
     TestLang();
+    TestLangFiles();
     TestLanes();
+    TestAspectPure();
+    TestAspectGdi();
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed;
 }

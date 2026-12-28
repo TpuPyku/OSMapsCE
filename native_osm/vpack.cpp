@@ -68,17 +68,15 @@ static bool Open(const LatLon& p)
     return OffRegion(L"tiles.vtp", PackHolds, (void*)&p, dir) && OpenPath(s_p, dir, L"tiles.vtp");
 }
 
+static unsigned __int64 KeyOf(const PEntry& e)   // (OffBelow's)
+{
+    return e.key;
+}
+
 static const PEntry* Find(const Pack& k, unsigned __int64 key)
 {
-    DWORD lo = 0, hi = k.h.count;
-    while (lo < hi) {
-        DWORD m = (lo + hi) / 2;
-        if (k.index[m].key < key)
-            lo = m + 1;
-        else
-            hi = m;
-    }
-    return lo < k.h.count && k.index[lo].key == key ? &k.index[lo] : NULL;
+    DWORD i = OffBelow(k.index, k.h.count, key);
+    return i < k.h.count && k.index[i].key == key ? &k.index[i] : NULL;
 }
 
 static bool Read(const Pack& k, const MapRequest& d, unsigned char** data, int* len)   // d's tile from k

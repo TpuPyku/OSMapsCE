@@ -34,8 +34,7 @@ int MapsCatalog(const char* json, MapRegion* out, int cap)
         m.sizeKb = (int)(JNum(JKey(r, "size"), 0) / 1024);
         m.fullKb = (int)(JNum(JKey(JKey(r, "full"), "size"), 0) / 1024);
         m.files = JTrue(JKey(JKey(r, "full"), "files"));
-        m.diskKb = (int)(JNum(JKey(JKey(r, "disk"), "size"), 0) / 1024);
-        Copy(m.diskDate, sizeof(m.diskDate), JKey(JKey(r, "disk"), "date"));
+        m.mirror = JTrue(JKey(JKey(r, "full"), "mirror"));
         m.foreign = JTrue(JKey(r, "far"));
         if (m.name[0] && m.zip[0])
             n++;
@@ -423,15 +422,14 @@ static volatile LONG    s_csDone, s_busy;
 static volatile LONG    s_busyRegion = -1;   // the region GetThread downloads
 static wchar_t          s_text[128];   // what goes on / the last result
 static int              s_totalKb;     // the file being downloaded
-static char             s_disk[256];   // the catalog's Yandex Disk folder (public link): the regions whole; "" none
-static char             s_files[256];  // the catalog's maps' own server, its folder ("http://.../maps/"; the user
-                                       // 2026-11-09: the disk's upload limit ran out) - before the disk; "" none
+static char             s_files[256];  // the catalog's store of the regions whole, its folder (the bucket's since
+                                       // 2026-12-16; Yandex Disk gone 2026-12-18); "" none
+static char             s_mirror[256]; // ... its mirror (the own server's folder, plain HTTP); "" none
 static char             s_trunkDate[16];   // the catalog's trunk roads' build in the overview's pack ("" not told: an old
                                            // catalog, its pack holds no graph)
 static int              s_ovKb;        // ... its overview's size
-static int              s_ovDiskKb;    // ... its copy on the disk (0 none)
-static volatile LONG    s_busySrc;     // MAPS_SRC_* of the region downloaded
-static bool             s_ovFiles;     // ... on the own server (else the disk's)
+static bool             s_ovFiles;     // ... in the store
+static bool             s_ovMirror;    // ... on its mirror too
 
 static void Lock()
 {
@@ -466,20 +464,15 @@ int MapsOrder(const void* a, const void* b)   // (UTF-8's bytes: the Cyrillic al
     return strcmp(x->title, y->title);
 }
 
-bool MapsDiskOld(const MapRegion& r)   // (the dates "YYYY-MM-DD": compared as text)
-{
-    return r.diskDate[0] && r.date[0] && strcmp(r.diskDate, r.date) < 0;
-}
-
-// The catalog's overview entry: its pack's size on the server and on the disk, there on the server, its build's date
-struct Overview { int kb, diskKb; bool files; char date[16]; };
+// The catalog's overview entry: its pack's size, there in the store and on its mirror, its build's date
+struct Overview { int kb; bool files, mirror; char date[16]; };
 
 static void OverviewOf(const char* body, Overview* o)
 {
     const char* ov = JKey(body, "overview");
     o->kb = (int)(JNum(JKey(ov, "size"), 0) / 1024);
-    o->diskKb = (int)(JNum(JKey(JKey(ov, "disk"), "size"), 0) / 1024);
     o->files = JTrue(JKey(ov, "files"));
+    o->mirror = JTrue(JKey(ov, "mirror"));
     Copy(o->date, sizeof(o->date), JKey(ov, "date"));
 }
 
@@ -506,11 +499,11 @@ static DWORD WINAPI ListThread(LPVOID)
     bool ok = CatalogGet(&body, &len, &status, &err);
     static MapRegion got[kMaxRegions];
     int n = ok ? MapsCatalog((const char*)body, got, kMaxRegions) : 0;
-    char disk[256] = "", files[256] = "";
-    Overview ov = { 0, 0, false, "" };
+    char files[256] = "", mirror[256] = "";
+    Overview ov = { 0, false, false, "" };
     if (n) {
-        Copy(disk, sizeof(disk), JKey((const char*)body, "disk"));
         Copy(files, sizeof(files), JKey((const char*)body, "files"));
+        Copy(mirror, sizeof(mirror), JKey((const char*)body, "mirror"));
         OverviewOf((const char*)body, &ov);
     }
     free(body);
@@ -519,11 +512,11 @@ static DWORD WINAPI ListThread(LPVOID)
     Lock();
     memcpy(s_reg, got, n * sizeof(MapRegion));
     s_nReg = n;
-    strcpy(s_disk, disk);
     strcpy(s_files, files);
+    strcpy(s_mirror, mirror);
     s_ovKb = ov.kb;
     s_ovFiles = ov.files;
-    s_ovDiskKb = ov.diskKb;
+    s_ovMirror = ov.mirror;
     strcpy(s_trunkDate, ov.date);
     _snwprintf(s_text, 128, n ? Tr(L"Областей: %d") : Tr(L"Каталог не получен (нет связи с GitHub?)"), n);
     LeaveCriticalSection(&s_cs);
@@ -545,89 +538,56 @@ static bool TrunkCurrent()
     return RegionDate(path, date, sizeof(date)) && !strcmp(date, s_trunkDate);
 }
 
-// A public file of the catalog's Yandex Disk folder: its download link, asked of the disk's API (no token); false -
-// none (no link)
-static bool DiskHref(const char* name, char* href, int cap)
+// An archive whole there: in the store (files: its entry says so), its size told
+static bool Whole(bool files, int kb)
 {
-    char key[512], path[96], file[128], url[1024];
-    UrlEncode(s_disk, key, sizeof(key));
-    _snprintf(file, sizeof(file), "/%s", name);
-    file[sizeof(file) - 1] = 0;
-    UrlEncode(file, path, sizeof(path));
-    _snprintf(url, sizeof(url), "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=%s&path=%s",
-              key, path);
+    return files && s_files[0] && kb;
+}
+
+// An archive whole (zip) into data\<name>\ from the store; failed there - from its mirror when the archive is
+// there too (mirror: its entry says so; the user 2026-12-18)
+static bool InstallWhole(const char* zip, bool mirror, const wchar_t* data, const char* name, int kind)
+{
+    char url[512];
+    _snprintf(url, sizeof(url), "%s%s", s_files, zip);
     url[sizeof(url) - 1] = 0;
-    unsigned char* body = NULL;
-    int len = 0, status = 0;
-    bool ok = GetAgain(url, &body, &len, &status) == NET_OK && status == 200 && body;
-    href[0] = 0;
-    if (ok)
-        JStr(JKey((const char*)body, "href"), href, cap);
-    free(body);
-    return href[0] != 0;
+    if (MapsInstall(url, data, name, kind))
+        return true;
+    if (!mirror || !s_mirror[0])
+        return false;
+    Log("maps: %s - the store failed, its mirror", zip);
+    _snprintf(url, sizeof(url), "%s%s", s_mirror, zip);
+    url[sizeof(url) - 1] = 0;
+    return MapsInstall(url, data, name, kind);
 }
 
-// An archive whole there: on the maps' own server (files: its entry says so) or on the disk
-static bool WholeThere(bool files)
+// The region: whole from the store when the catalog has it there (the user 2026-10-30: GitHub's downloads slow),
+// else its graph and search from the release
+static bool GetRegion(const MapRegion& r, const wchar_t* data)
 {
-    return (files && s_files[0]) || s_disk[0];
-}
-
-// An archive whole: its link on the maps' own server (straight) when put there, else on the disk (asked of its API);
-// false - none
-static bool WholeHref(const char* name, bool files, char* href, int cap)
-{
-    if (!files || !s_files[0])
-        return s_disk[0] && DiskHref(name, href, cap);
-    _snprintf(href, cap, "%s%s", s_files, name);
-    href[cap - 1] = 0;
-    return true;
-}
-
-// The region: whole from the server or the disk when the catalog has it there (the user 2026-10-30: GitHub's
-// downloads slow), else its graph and search from the release; src disk (the user 2026-11-12: the server out of
-// reach through a modem) - the disk's copy
-static bool GetRegion(const MapRegion& r, const wchar_t* data, int src)
-{
-    char url[2048];
-    if (src == MAPS_SRC_DISK) {
-        s_totalKb = r.diskKb;
-        return s_disk[0] && r.diskKb && DiskHref(r.zip, url, sizeof(url)) && MapsInstall(url, data, r.name, MAPS_FULL);
-    }
-    if (WholeThere(r.files) && r.fullKb) {
+    if (Whole(r.files, r.fullKb)) {
         s_totalKb = r.fullKb;
-        return WholeHref(r.zip, r.files, url, sizeof(url)) && MapsInstall(url, data, r.name, MAPS_FULL);
+        return InstallWhole(r.zip, r.mirror, data, r.name, MAPS_FULL);
     }
+    char url[512];
     _snprintf(url, sizeof(url), "%s%s", kAssets, r.zip);
     return MapsInstall(url, data, r.name, MAPS_GRAPH);
 }
 
-// After a region: the overview's pack - its map and the trunk roads, one archive on the disk (GitHub, where the trunk roads
-// were, is blocked on the unit): when its map is missing or its graph is another build. None where the region went.
-// The overview's pack in that source (from where the region came: the disk's copy, if it has one)
-static bool OverviewThere(int src)
-{
-    return src == MAPS_SRC_DISK ? s_disk[0] && s_ovDiskKb : WholeThere(s_ovFiles) && s_ovKb;
-}
-
-static bool OverviewHref(int src, char* url, int cap)
-{
-    return src == MAPS_SRC_DISK ? DiskHref("overview.zip", url, cap) : WholeHref("overview.zip", s_ovFiles, url, cap);
-}
-
 static void DropOldTrunk(const wchar_t* data);
 
-static void GetExtras(const wchar_t* data, int src)
+// After a region: the overview's pack - its map and the trunk roads, one archive in the store (GitHub, where the trunk
+// roads were, is blocked on the unit): when its map is missing or its graph is another build
+static void GetExtras(const wchar_t* data)
 {
     wchar_t ov[MAX_PATH];
-    char url[2048];
     _snwprintf(ov, MAX_PATH, L"%s\\overview\\overview.vtp", data);
     ov[MAX_PATH - 1] = 0;
-    if (!OverviewThere(src) || !s_trunkDate[0] || s_cancel || (Exists(ov, NULL) && TrunkCurrent()))
+    if (!Whole(s_ovFiles, s_ovKb) || !s_trunkDate[0] || s_cancel || (Exists(ov, NULL) && TrunkCurrent()))
         return;
     Say(Tr(L"Обзорная карта и магистрали…"), NULL);
-    s_totalKb = src == MAPS_SRC_DISK ? s_ovDiskKb : s_ovKb;
-    if (OverviewHref(src, url, sizeof(url)) && MapsInstall(url, data, "overview", MAPS_OVERVIEW))
+    s_totalKb = s_ovKb;
+    if (InstallWhole("overview.zip", s_ovMirror, data, "overview", MAPS_OVERVIEW))
         DropOldTrunk(data);
 }
 
@@ -649,7 +609,7 @@ static void DropOldTrunk(const wchar_t* data)
 static int s_queue[kMaxRegions], s_queueN;   // the regions GetThread downloads in turn (MapsGetRegions)
 
 // One region of the queue: downloaded, the catalog's states anew, told
-static bool GetQueued(int i, const wchar_t* data, int src)
+static bool GetQueued(int i, const wchar_t* data)
 {
     MapRegion r;
     Lock();
@@ -659,7 +619,7 @@ static bool GetQueued(int i, const wchar_t* data, int src)
     InterlockedExchange((LONG*)&s_busyRegion, i);
     InterlockedExchange((LONG*)&s_got, 0);
     Say(L"«%s»…", r.title);
-    bool ok = GetRegion(r, data, src);
+    bool ok = GetRegion(r, data);
     Lock();
     MapsHave(s_reg, s_nReg);
     LeaveCriticalSection(&s_cs);
@@ -669,9 +629,8 @@ static bool GetQueued(int i, const wchar_t* data, int src)
     return ok;
 }
 
-static DWORD WINAPI GetThread(LPVOID p)
+static DWORD WINAPI GetThread(LPVOID)
 {
-    int src = (int)p;
     wchar_t data[MAX_PATH];
     if (s_get == RealGet)
         OffWriteDir(data);
@@ -679,9 +638,9 @@ static DWORD WINAPI GetThread(LPVOID p)
         PathInDir(data, L"OSMapsData");   // (the tests' made-up server: never onto a disk of the PC's)
     bool any = false;
     for (int q = 0; q < s_queueN && !s_cancel; q++)
-        any = GetQueued(s_queue[q], data, src) || any;
+        any = GetQueued(s_queue[q], data) || any;
     if (any)   // (the overview's pack once, after them)
-        GetExtras(data, src);
+        GetExtras(data);
     InterlockedExchange((LONG*)&s_busyRegion, -1);
     InterlockedExchange((LONG*)&s_busy, 0);
     return 0;
@@ -709,10 +668,10 @@ bool MapsList()   // the catalog, on its thread; false - busy
 
 bool MapsGetRegion(int i)   // region i of the catalog, on its thread; false - none, busy
 {
-    return MapsGetRegionFrom(i, MAPS_SRC_SERVER);
+    return MapsGetRegions(&i, 1);
 }
 
-bool MapsGetRegions(const int* list, int n, int src)
+bool MapsGetRegions(const int* list, int n)
 {
     Lock();
     bool there = n > 0 && n <= kMaxRegions;
@@ -724,22 +683,11 @@ bool MapsGetRegions(const int* list, int n, int src)
     memcpy(s_queue, list, n * sizeof(int));
     s_queueN = n;
     InterlockedExchange((LONG*)&s_busyRegion, list[0]);   // (before the thread: it may be done at once)
-    InterlockedExchange((LONG*)&s_busySrc, src);
-    if (!Start(GetThread, (LPVOID)(src == MAPS_SRC_DISK ? MAPS_SRC_DISK : MAPS_SRC_SERVER))) {
+    if (!Start(GetThread, NULL)) {
         InterlockedExchange((LONG*)&s_busyRegion, -1);
         return false;
     }
     return true;
-}
-
-int MapsBusySource()
-{
-    return s_busySrc;
-}
-
-bool MapsGetRegionFrom(int i, int src)
-{
-    return MapsGetRegions(&i, 1, src);
 }
 
 int MapsBusyRegion()

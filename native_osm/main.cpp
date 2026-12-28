@@ -16,6 +16,7 @@
 #include "vtouch.h"    // VestaCore: the finger on the resistive panel, filtered
 #include "vtheme.h"    // VestaCore: the accents' table (kVAccents)
 #include "vkbd.h"      // VestaCore: the keyboard's keys (one for every program; its long press: the others)
+#include "aspect.h"    // the unit's pixels wider than tall: round and square things drawn narrower
 static const wchar_t* const kRelease = L"2.4";   // raise by hand: minor - significant changes, major - big releases
 
 // ---------------------------------------------------------------- UI layout
@@ -370,44 +371,41 @@ static int  s_flSign = -1;   // the favourite whose sign is being chosen (the si
 // 2026-10-29: the graphs for the routes and the search without the internet) - the release's catalog by its titles,
 // kMapsRows a page, a row's button downloads it (the trunk roads after the first one), "ОТМЕНА" while it goes;
 // "ЗАГРУЗИТЬ" and "ОК" (the same again) asked "ТОЧНО?"
-// (seven rows, as the main page's: kMainRowH; the user 2026-11-22: the dangers' row)
-enum { M_KIND_PREV, M_KIND_NEXT, M_DETAIL_PREV, M_DETAIL_NEXT, M_TRF_PREV, M_TRF_NEXT, M_SIGNAL_PREV, M_SIGNAL_NEXT, M_BUMP_PREV,
+// (eight rows, kMapsRowH: tighter than the main page's; the user 2026-11-22: the dangers' row, 2026-12-17: the 3D buildings')
+enum { kMapsRowH = 41 };
+enum { M_KIND_PREV, M_KIND_NEXT, M_DETAIL_PREV, M_DETAIL_NEXT, M_BLD_PREV, M_BLD_NEXT, M_TRF_PREV, M_TRF_NEXT, M_SIGNAL_PREV, M_SIGNAL_NEXT, M_BUMP_PREV,
        M_BUMP_NEXT, M_DANGER_PREV, M_DANGER_NEXT, M_REGIONS, M_BACK, M_COUNT };
 static const RECT kMapsCtl[M_COUNT] = {
-    { 512, 78, 560, 118 }, { 712, 78, 760, 118 },     // the steppers: the kind, the detail
-    { 512, 124, 560, 164 }, { 712, 124, 760, 164 },
-    { 512, 170, 560, 210 }, { 712, 170, 760, 210 },   // the traffic: on the map / on the route alone
-    { 512, 216, 560, 256 }, { 712, 216, 760, 256 },   // the layers of a downloaded region: traffic lights, speed bumps,
-    { 512, 262, 560, 302 }, { 712, 262, 760, 302 },   // dangers
-    { 512, 308, 560, 348 }, { 712, 308, 760, 348 },
-    { 576, 354, 760, 394 },                            // the regions' page
+    { 512, 78, 560, 114 }, { 712, 78, 760, 114 },     // the steppers: the kind, the detail, the 3D buildings
+    { 512, 119, 560, 155 }, { 712, 119, 760, 155 },
+    { 512, 160, 560, 196 }, { 712, 160, 760, 196 },
+    { 512, 201, 560, 237 }, { 712, 201, 760, 237 },   // the traffic: on the map / on the route alone
+    { 512, 242, 560, 278 }, { 712, 242, 760, 278 },   // the layers of a downloaded region: traffic lights, speed bumps,
+    { 512, 283, 560, 319 }, { 712, 283, 760, 319 },   // dangers
+    { 512, 324, 560, 360 }, { 712, 324, 760, 360 },
+    { 576, 365, 760, 401 },                            // the regions' page
     { 8, 412, 80, 480 },                               // back to the settings
 };
 enum { kMapsRows = 6 };
-// a row's two buttons (the user 2026-11-12): from the maps' server (R_ROW0), from Yandex Disk (R_DISK0, its copy's date)
-// ... a row's title ticks it (R_SEL0); the bottom bar: the ticked ones' source (R_SRC) and one button for them (R_GETSEL)
-enum { R_ROW0, R_DISK0 = R_ROW0 + kMapsRows, R_SEL0 = R_DISK0 + kMapsRows, R_PREV = R_SEL0 + kMapsRows, R_NEXT, R_LIST,
-       R_BACK, R_SRC, R_GETSEL, R_COUNT };
+// a row's button (R_ROW0: the store, its mirror when it fails - Yandex Disk gone, the user 2026-12-18); a row's title
+// ticks it (R_SEL0); the bottom bar: one button for the ticked ones (R_GETSEL)
+enum { R_ROW0, R_SEL0 = R_ROW0 + kMapsRows, R_PREV = R_SEL0 + kMapsRows, R_NEXT, R_LIST, R_BACK, R_GETSEL, R_COUNT };
 static const RECT kRegCtl[R_COUNT] = {
-    { 452, 81, 600, 121 }, { 452, 131, 600, 171 }, { 452, 181, 600, 221 },   // the regions' buttons: the server
-    { 452, 231, 600, 271 }, { 452, 281, 600, 321 }, { 452, 331, 600, 371 },
-    { 608, 81, 760, 121 }, { 608, 131, 760, 171 }, { 608, 181, 760, 221 },   // ... the disk
-    { 608, 231, 760, 271 }, { 608, 281, 760, 321 }, { 608, 331, 760, 371 },
+    { 452, 81, 760, 121 }, { 452, 131, 760, 171 }, { 452, 181, 760, 221 },   // the regions' buttons
+    { 452, 231, 760, 271 }, { 452, 281, 760, 321 }, { 452, 331, 760, 371 },
     { 24, 76, 444, 126 }, { 24, 126, 444, 176 }, { 24, 176, 444, 226 },       // ... their titles: ticked
     { 24, 226, 444, 276 }, { 24, 276, 444, 326 }, { 24, 326, 444, 376 },
     { 300, 420, 348, 468 }, { 452, 420, 500, 468 },                           // the pages
     { 716, 416, 784, 468 },                                                   // the catalog again ("refresh")
     { 8, 412, 80, 480 },                                                      // back to the map's page
-    { 88, 416, 292, 468 },                                                    // the ticked ones' source
     { 508, 416, 708, 468 },                                                   // ... downloaded
 };
 enum { kSelMax = 256 };
 static bool s_mapsSel[kSelMax];   // the regions ticked (the catalog's order), downloaded by R_GETSEL
-static int  s_mapsSrc;            // ... from there (MAPS_SRC_*)
 static bool s_maps;            // the maps' screen over the settings
 static bool s_regions;         // ... its regions' page
 static int  s_mapsPressed = -1, s_mapsPage;
-static int  s_mapsConfirm = -1;   // the region whose button asks "ТОЧНО?" (* 2 + its source, MAPS_SRC_*)
+static int  s_mapsConfirm = -1;   // the region whose button asks "ТОЧНО?"
 
 // ---------------------------------------------------------------- view & tiles
 
@@ -1360,21 +1358,19 @@ static void OnSettingsCtl(int id)
     InvalidateRect(s_wnd, NULL, FALSE);
 }
 
-// A region's button (src: the server's, the disk's): its download stopped; a new or up-to-date one first asked
-// "ТОЧНО?" (confirm: the one asking before, region * 2 + source); the disk without a copy - nothing
-static void MapsTap(int i, int src, int confirm)
+// A region's button: its download stopped; a new or up-to-date one first asked "ТОЧНО?" (confirm: the one asking
+// before)
+static void MapsTap(int i, int confirm)
 {
     MapRegion m;
     if (!MapsAt(i, &m))
         return;
     if (MapsBusyRegion() == i)
         MapsCancel();
-    else if (src == MAPS_SRC_DISK && !m.diskKb)
-        return;
-    else if (MapState(m) != MAP_UPDATE && confirm != i * 2 + src)
-        s_mapsConfirm = i * 2 + src;
+    else if (MapState(m) != MAP_UPDATE && confirm != i)
+        s_mapsConfirm = i;
     else
-        MapsGetRegionFrom(i, src);
+        MapsGetRegion(i);
 }
 
 static void OnRegionsCtl(int id)
@@ -1386,18 +1382,16 @@ static void OnRegionsCtl(int id)
     case R_NEXT: if (s_mapsPage + 1 < pages) s_mapsPage++; break;
     case R_LIST: MapsList(); break;
     case R_BACK: s_regions = false; break;
-    case R_SRC:  s_mapsSrc = s_mapsSrc == MAPS_SRC_DISK ? MAPS_SRC_SERVER : MAPS_SRC_DISK; break;
-    case R_GETSEL: {   // the ticked ones in turn (those with a copy there); while it goes - stopped
+    case R_GETSEL: {   // the ticked ones in turn; while it goes - stopped
         if (MapsBusyRegion() >= 0) {
             MapsCancel();
             break;
         }
         int list[kSelMax], n = 0;
-        MapRegion m;
         for (int i = 0; i < MapsCount() && i < kSelMax; i++)
-            if (s_mapsSel[i] && MapsAt(i, &m) && (s_mapsSrc != MAPS_SRC_DISK || m.diskKb))
+            if (s_mapsSel[i])
                 list[n++] = i;
-        if (n && MapsGetRegions(list, n, s_mapsSrc))
+        if (n && MapsGetRegions(list, n))
             memset(s_mapsSel, 0, sizeof(s_mapsSel));
         break;
     }
@@ -1407,10 +1401,8 @@ static void OnRegionsCtl(int id)
             MapRegion m;
             if (i < kSelMax && MapsAt(i, &m))
                 s_mapsSel[i] = !s_mapsSel[i];
-        } else if (id >= R_DISK0)
-            MapsTap(s_mapsPage * kMapsRows + id - R_DISK0, MAPS_SRC_DISK, confirm);
-        else
-            MapsTap(s_mapsPage * kMapsRows + id - R_ROW0, MAPS_SRC_SERVER, confirm);
+        } else
+            MapsTap(s_mapsPage * kMapsRows + id - R_ROW0, confirm);
         break;
     }
 }
@@ -1424,6 +1416,12 @@ static void OnMapsCtl(int id)
     case M_KIND_NEXT:   MapStyleSet(!g_cfg.vector); break;
     case M_DETAIL_PREV: DetailSet(g_cfg.detail - 1); break;
     case M_DETAIL_NEXT: DetailSet(g_cfg.detail + 1); break;
+    case M_BLD_PREV:
+    case M_BLD_NEXT:   // (on: the low see-through ones, the trial's choice)
+        VTileBuildings(g_cfg.buildings3d ? 0 : kBldSeeThrough | kBldLow);
+        Log("map: 3D buildings %d", g_cfg.buildings3d);
+        ConfigSave();
+        break;
     case M_TRF_PREV:
     case M_TRF_NEXT:
         g_cfg.trafficRoute = !g_cfg.trafficRoute;
@@ -1868,7 +1866,7 @@ static Overlay* LoadSign(const wchar_t* name, int pressed)
     int len;
     Overlay* ov = NULL;
     if (ReadWholeFile(path, &data, &len)) {
-        ov = OverlayFromMemory(data, len);
+        ov = OverlayFromMemory(data, len, g_asp);   // (narrower for the unit's pixels)
         free(data);
     }
     if (!ov)
@@ -2003,9 +2001,12 @@ static int BackStride()
 }
 
 // The map under r at a quarter of its brightness (two shifts and a mask per RGB565 pixel), rounded corners
-// of the given radius. Without the frame's pixels (no DIB): filled with the bar colour instead.
-static void Darken(HDC dc, const RECT& r, int radius, int shift = 2)
+// of the given radius (a disc: narrower on the unit, aspect.h). Without the frame's pixels (no DIB): filled with the
+// bar colour instead.
+static void Darken(HDC dc, const RECT& box, int radius, int shift = 2)
 {
+    bool disc = AspDisc(box.right - box.left, box.bottom - box.top, 2 * radius, g_asp);
+    RECT r = AspRect(box, disc);
     unsigned short mask = shift == 3 ? 0x18E3 : 0x39E7;   // (RGB565 >> 2 or >> 3, the bits that cross out)
     if (!s_backBits) {
         HBRUSH b = CreateSolidBrush(kInk);
@@ -2018,12 +2019,35 @@ static void Darken(HDC dc, const RECT& r, int radius, int shift = 2)
 #endif
     int stride = BackStride();
     for (int y = r.top < 0 ? 0 : r.top; y < r.bottom && y < s_ch; y++) {
-        int inset = CornerInset(radius, y, r.top, r.bottom);
+        int inset = PxAspX(CornerInset(radius, y, r.top, r.bottom), disc);
         unsigned short* p = s_backBits + (s_ch - 1 - y) * stride;
         int x1 = r.right - inset > s_cw ? s_cw : r.right - inset;
         for (int x = r.left + inset < 0 ? 0 : r.left + inset; x < x1; x++)
             p[x] = (unsigned short)((p[x] >> shift) & mask);
     }
+}
+
+// A pen and a brush chosen into dc while this lives, the old ones back after, the two deleted (a stock one: no harm)
+struct Tools {
+    HDC dc;
+    HGDIOBJ pen, brush, op, ob;
+    Tools(HDC d, HGDIOBJ p, HGDIOBJ b) : dc(d), pen(p), brush(b), op(SelectObject(d, p)), ob(SelectObject(d, b)) {}
+    ~Tools()
+    {
+        SelectObject(dc, ob);
+        SelectObject(dc, op);
+        DeleteObject(brush);
+        DeleteObject(pen);
+    }
+};
+
+// RoundRect's box, its corners d across; a disc narrower on the unit, about its middle (aspect.h)
+static void RoundBox(HDC dc, const RECT& r, int d)
+{
+    if (AspDisc(r.right - r.left, r.bottom - r.top, d, g_asp))
+        ARoundRect(dc, (r.left + r.right) / 2, r.left, r.top, r.right, r.bottom, d);
+    else
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, d, d);
 }
 
 // A sign picture blended into the frame at (x, y) by its alpha.
@@ -2085,7 +2109,7 @@ static void BackDisc(HDC dc, bool down)
     RECT c = { 18, 420, 70, 472 };
     HBRUSH b = CreateSolidBrush(down ? kOrange : kPanel2);
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Ellipse(dc, c.left, c.top, c.right + 1, c.bottom + 1);
+    ABox(dc, Ellipse, 44, c.left, c.top, c.right + 1, c.bottom + 1);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(b);
@@ -2100,12 +2124,8 @@ static void Hairline(HDC dc, const RECT& r, int radius)
 {
     if (!g_cfg.night)
         return;
-    HPEN pen = CreatePen(PS_SOLID, 1, kHair);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, radius * 2, radius * 2);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
+    Tools t(dc, CreatePen(PS_SOLID, 1, kHair), GetStockObject(NULL_BRUSH));
+    RoundBox(dc, r, radius * 2);
 }
 
 // A card over the map (design v3): the map under it at a quarter of its brightness - see-through (the user
@@ -2117,7 +2137,8 @@ static void Card(HDC dc, const RECT& r, int radius)
     Hairline(dc, r, radius);
 }
 
-// The car's glow: the accent laid softly around it (as VestaHome's saver spot), straight into the frame's pixels.
+// The car's glow: the accent laid softly around it (as VestaHome's saver spot), straight into the frame's pixels
+// (round on the unit: its weights narrower, aspect.h).
 static void Glow(int cx, int cy)
 {
     static unsigned char w[61][61];   // the weight, 0..115, made once
@@ -2125,7 +2146,8 @@ static void Glow(int cx, int cy)
     if (!made) {
         for (int y = 0; y < 61; y++)
             for (int x = 0; x < 61; x++) {
-                double d = sqrt((double)((x - 30) * (x - 30) + (y - 30) * (y - 30))) / 30;
+                int ux = PxAspUnX(x - 30, g_asp);
+                double d = sqrt((double)(ux * ux + (y - 30) * (y - 30))) / 30;
                 w[y][x] = (unsigned char)(d >= 1 ? 0 : 115 * (1 - d) * (1 - d));
             }
         made = true;
@@ -2181,9 +2203,9 @@ static void DrawGpsMarker(HDC dc, double cx, double cy, double vx, double vy, do
             pts[i].x = px + (int)floor(shape[i][0] * c - shape[i][1] * s + 0.5);
             pts[i].y = py + (int)floor(shape[i][0] * s + shape[i][1] * c + 0.5);
         }
-        Polygon(dc, pts, 4);
+        APoly(dc, Polygon, px, pts, 4);
     } else {
-        Ellipse(dc, px - 9, py - 9, px + 9, py + 9);
+        ABox(dc, Ellipse, px, px - 9, py - 9, px + 9, py + 9);
     }
 
     SelectObject(dc, op);
@@ -2573,6 +2595,20 @@ static void TiltFrame(const Tilt& t, double vx, double vy, double angle)
     RingView rings[2] = { RingViewOf(s_near), RingViewOf(s_far) };
     TiltWarp(rings, s_far.bits ? 2 : 1, t, W, H, vx, vy, angle, g_cfg.night != 0, s_rotatedBits + (H - 1) * stride,
              -stride);
+}
+
+// The buildings' boxes over the tilted frame (bld3d.cpp; the trial 2026-12-17, ini buildings3d): the vector map's, z16 up
+static void BuildingsFrame(const Tilt& t, double vx, double vy, double angle)
+{
+    if (!g_cfg.buildings3d || !g_cfg.vector || g_cfg.z < kBldMinZ)
+        return;
+    const int W = s_rotated.w, H = s_rotated.h, stride = ((W * 2 + 3) & ~3) / 2;
+    double lon, lat;
+    WorldToGeo(vx, vy, g_cfg.z, &lon, &lat);
+    BldFrame f = { s_rotatedBits + (H - 1) * stride, -stride, W, H, vx, vy, angle,
+                   156543.034 * cos(lat * M_PI / 180) / (1 << g_cfg.z), g_cfg.z, g_cfg.night != 0,
+                   g_cfg.buildings3d & (kBldSeeThrough | kBldLow) };   // (4: solid)
+    Bld3dDraw(t, f);
 }
 
 // A point of the turned map (offsets x, y from the map's centre) on the screen: tilted in the third person's view;
@@ -3111,13 +3147,13 @@ static void DrawPin(HDC dc, int x, int y)
     HGDIOBJ op = SelectObject(dc, GetStockObject(NULL_PEN));
     HBRUSH sh = CreateSolidBrush(RGB(40, 40, 40)), acc = CreateSolidBrush(kOrange), ink = CreateSolidBrush(kInk);
     HGDIOBJ ob = SelectObject(dc, sh);
-    Ellipse(dc, x - 8, y - 3, x + 9, y + 4);
+    ABox(dc, Ellipse, x, x - 8, y - 3, x + 9, y + 4);
     SelectObject(dc, acc);
     POINT tip[3] = { { x - 12, y - 22 }, { x + 12, y - 22 }, { x, y } };
-    Polygon(dc, tip, 3);
-    Ellipse(dc, x - 14, y - 42, x + 15, y - 13);
+    APoly(dc, Polygon, x, tip, 3);
+    ABox(dc, Ellipse, x, x - 14, y - 42, x + 15, y - 13);
     SelectObject(dc, ink);
-    Ellipse(dc, x - 5, y - 33, x + 6, y - 22);
+    ABox(dc, Ellipse, x, x - 5, y - 33, x + 6, y - 22);
     SelectObject(dc, ob);
     SelectObject(dc, op);
     DeleteObject(sh);
@@ -3132,7 +3168,7 @@ static void Badge(HDC dc, HFONT font, COLORREF fill, int edge, const RECT& r, in
     HPEN pen = CreatePen(PS_SOLID, edge, RGB(255, 255, 255));
     HBRUSH br = CreateSolidBrush(fill);
     HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, round, round);
+    RoundBox(dc, r, round);
     SelectObject(dc, ob);
     SelectObject(dc, op);
     DeleteObject(br);
@@ -3320,14 +3356,19 @@ static void DrawRoute(HDC dc, double cx, double cy, double vx, double vy, double
     }
 }
 
-static void Disc(HDC dc, int x, int y, int r, COLORREF c)
+static void Disc(HDC dc, int x, int y, int r, COLORREF c)   // (round on the unit: narrower, aspect.h)
 {
-    HBRUSH b = CreateSolidBrush(c);
-    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Ellipse(dc, x - r, y - r, x + r + 1, y + r + 1);
-    SelectObject(dc, op);
-    SelectObject(dc, ob);
-    DeleteObject(b);
+    Tools t(dc, GetStockObject(NULL_PEN), CreateSolidBrush(c));
+    ABox(dc, Ellipse, x, x - r, y - r, x + r + 1, y + r + 1);
+}
+
+// A sign's outline in c, w px wide: the ellipse in the box e and the line (2 points; NULL: none), narrowed about cx
+static void Outlined(HDC dc, int w, COLORREF c, int cx, const RECT& e, const POINT* line)
+{
+    Tools t(dc, CreatePen(PS_SOLID, w, c), GetStockObject(NULL_BRUSH));
+    ABox(dc, Ellipse, cx, e.left, e.top, e.right, e.bottom);
+    if (line)
+        APoly(dc, Polyline, cx, line, 2);
 }
 
 // The trip's track (s_trk; the design review 2026-12-07: "the past", not the route): its line (GeoLine, under the
@@ -3407,7 +3448,7 @@ static void FavPoly(HDC dc, const signed char (*pt)[2], int n, int x, int y, int
     }
     HBRUSH b = CreateSolidBrush(c);
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Polygon(dc, q, n);
+    APoly(dc, Polygon, x, q, n);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(b);
@@ -3440,7 +3481,7 @@ static void DrawFavMarks(HDC dc, double cx, double cy, double vx, double vy, dou
         HPEN pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
         HBRUSH br = CreateSolidBrush(kPanel2);
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, br);
-        Ellipse(dc, x - 16, y - 16, x + 17, y + 17);
+        ABox(dc, Ellipse, x, x - 16, y - 16, x + 17, y + 17);
         SelectObject(dc, ob);
         SelectObject(dc, op);
         DeleteObject(br);
@@ -3501,12 +3542,12 @@ static void SignalMark(HDC dc, int x, int y)   // a dark box of three lights
     static const COLORREF kLights[3] = { RGB(230, 60, 50), RGB(245, 190, 40), RGB(60, 190, 90) };
     HBRUSH box = CreateSolidBrush(RGB(30, 34, 40));
     HGDIOBJ ob = SelectObject(dc, box), op = SelectObject(dc, GetStockObject(WHITE_PEN));
-    RoundRect(dc, x - 6, y - 12, x + 7, y + 13, 5, 5);
+    ARoundRect(dc, x, x - 6, y - 12, x + 7, y + 13, 5);
     SelectObject(dc, GetStockObject(NULL_PEN));
     for (int i = 0; i < 3; i++) {
         HBRUSH b = CreateSolidBrush(kLights[i]);
         SelectObject(dc, b);
-        Ellipse(dc, x - 3, y - 10 + i * 7, x + 5, y - 2 + i * 7);
+        ABox(dc, Ellipse, x, x - 3, y - 10 + i * 7, x + 5, y - 2 + i * 7);
         SelectObject(dc, box);
         DeleteObject(b);
     }
@@ -3515,10 +3556,11 @@ static void SignalMark(HDC dc, int x, int y)   // a dark box of three lights
     DeleteObject(box);
 }
 
-static void Hump(HDC dc, int x, int y, int w)   // a bump's shape, its base at y, w each side
+// A bump's shape, its base at y, w each side (cx: the sign's middle)
+static void Hump(HDC dc, int cx, int x, int y, int w)
 {
     POINT h[4] = { { x - w, y }, { x - w / 2, y - 6 }, { x + w / 2, y - 6 }, { x + w, y } };
-    Polygon(dc, h, 4);
+    APoly(dc, Polygon, cx, h, 4);
 }
 
 // The picture in a warning triangle (the ink's brush selected, no pen), as the road signs have it (the user 2026-11-28:
@@ -3527,7 +3569,7 @@ static void Hump(HDC dc, int x, int y, int w)   // a bump's shape, its base at y
 static void WarnGlyph(HDC dc, int x, int y, int kind, int type)
 {
     if (kind == LAY_BUMP) {
-        Hump(dc, x, y + 7, 7);
+        Hump(dc, x, x, y + 7, 7);
         return;
     }
     switch (type) {
@@ -3536,33 +3578,33 @@ static void WarnGlyph(HDC dc, int x, int y, int kind, int type)
         HGDIOBJ op = SelectObject(dc, walk);
         POINT body[2] = { { x + 1, y - 1 }, { x - 1, y + 3 } }, legs[3] = { { x - 5, y + 8 }, { x - 1, y + 3 }, { x + 4, y + 8 } },
               arms[3] = { { x - 4, y + 2 }, { x, y }, { x + 4, y + 2 } };
-        Ellipse(dc, x, y - 6, x + 4, y - 2);
-        Polyline(dc, body, 2);
-        Polyline(dc, legs, 3);
-        Polyline(dc, arms, 3);
+        ABox(dc, Ellipse, x, x, y - 6, x + 4, y - 2);
+        APoly(dc, Polyline, x, body, 2);
+        APoly(dc, Polyline, x, legs, 3);
+        APoly(dc, Polyline, x, arms, 3);
         SelectObject(dc, op);
         DeleteObject(walk);
         break;
     }
     case DANGER_BAD_ROAD:
-        Hump(dc, x - 4, y + 7, 4);
-        Hump(dc, x + 4, y + 7, 4);
+        Hump(dc, x, x - 4, y + 7, 4);
+        Hump(dc, x, x + 4, y + 7, 4);
         break;
     case DANGER_TURN: {
         POINT arrow[7] = { { x - 4, y + 8 }, { x - 4, y - 1 }, { x + 1, y - 1 }, { x + 1, y - 5 }, { x + 7, y + 1 },
                            { x + 1, y + 7 }, { x + 1, y + 3 } };
         POINT stem[4] = { { x - 4, y + 8 }, { x + 1, y + 3 }, { x, y + 3 }, { x - 1, y + 8 } };
-        Polygon(dc, arrow, 7);
-        Polygon(dc, stem, 4);
+        APoly(dc, Polygon, x, arrow, 7);
+        APoly(dc, Polygon, x, stem, 4);
         break;
     }
     case DANGER_CROSSROADS:
-        Rectangle(dc, x - 1, y - 5, x + 2, y + 9);
-        Rectangle(dc, x - 6, y + 1, x + 7, y + 4);
+        ABox(dc, Rectangle, x, x - 1, y - 5, x + 2, y + 9);
+        ABox(dc, Rectangle, x, x - 6, y + 1, x + 7, y + 4);
         break;
     default:
-        Rectangle(dc, x - 1, y - 5, x + 2, y + 4);   // (no pen: the right and bottom edges not drawn)
-        Rectangle(dc, x - 1, y + 5, x + 2, y + 8);
+        ABox(dc, Rectangle, x, x - 1, y - 5, x + 2, y + 4);   // (no pen: the right and bottom edges not drawn)
+        ABox(dc, Rectangle, x, x - 1, y + 5, x + 2, y + 8);
     }
 }
 
@@ -3573,7 +3615,7 @@ static void WarnSign(HDC dc, int x, int y, int kind, int type)
     HBRUSH y1 = CreateSolidBrush(RGB(250, 205, 50)), ink = CreateSolidBrush(RGB(25, 25, 25));
     HPEN pen = CreatePen(PS_SOLID, 2, RGB(190, 40, 40));
     HGDIOBJ ob = SelectObject(dc, y1), op = SelectObject(dc, pen);
-    Polygon(dc, tri, 3);
+    APoly(dc, Polygon, x, tri, 3);
     SelectObject(dc, ink);
     SelectObject(dc, GetStockObject(NULL_PEN));
     WarnGlyph(dc, x, y, kind, type);
@@ -3591,13 +3633,13 @@ static void CameraMark(HDC dc, int x, int y, int type, int limit)
     COLORREF plate = type == 5 ? RGB(230, 130, 30) : RGB(35, 95, 200);
     HBRUSH b = CreateSolidBrush(plate), white = CreateSolidBrush(RGB(255, 255, 255));
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(WHITE_PEN));
-    RoundRect(dc, x - 11, y - 9, x + 12, y + 12, 7, 7);
+    ARoundRect(dc, x, x - 11, y - 9, x + 12, y + 12, 7);
     SelectObject(dc, white);
     SelectObject(dc, GetStockObject(NULL_PEN));
-    RoundRect(dc, x - 7, y - 3, x + 8, y + 8, 3, 3);   // the body
-    Rectangle(dc, x - 3, y - 6, x + 3, y - 2);          // its top
+    ARoundRect(dc, x, x - 7, y - 3, x + 8, y + 8, 3);   // the body
+    ABox(dc, Rectangle, x, x - 3, y - 6, x + 3, y - 2);       // its top
     SelectObject(dc, b);
-    Ellipse(dc, x - 3, y - 1, x + 4, y + 6);            // the lens
+    ABox(dc, Ellipse, x, x - 3, y - 1, x + 4, y + 6);         // the lens
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(white);
@@ -3605,7 +3647,7 @@ static void CameraMark(HDC dc, int x, int y, int type, int limit)
     if (type == 3) {   // red light
         HBRUSH red = CreateSolidBrush(RGB(230, 50, 40));
         HGDIOBJ o2 = SelectObject(dc, red), p2 = SelectObject(dc, GetStockObject(WHITE_PEN));
-        Ellipse(dc, x - 15, y - 15, x - 5, y - 5);
+        ABox(dc, Ellipse, x, x - 15, y - 15, x - 5, y - 5);
         SelectObject(dc, p2);
         SelectObject(dc, o2);
         DeleteObject(red);
@@ -3616,7 +3658,7 @@ static void CameraMark(HDC dc, int x, int y, int type, int limit)
         t[7] = 0;
         HPEN ring = CreatePen(PS_SOLID, 2, RGB(210, 40, 40));
         HGDIOBJ o3 = SelectObject(dc, GetStockObject(WHITE_BRUSH)), p3 = SelectObject(dc, ring);
-        Ellipse(dc, x + 2, y - 20, x + 21, y - 1);
+        ABox(dc, Ellipse, x + 11, x + 2, y - 20, x + 21, y - 1);   // (about its own middle: the number's)
         SelectObject(dc, p3);
         SelectObject(dc, o3);
         DeleteObject(ring);
@@ -3629,7 +3671,7 @@ static void ParkingMark(HDC dc, int x, int y, int fee)   // red paid, green free
     COLORREF c = fee == FEE_PAID ? kParkPaid : fee == FEE_FREE ? kParkFree : RGB(110, 120, 130);
     HBRUSH b = CreateSolidBrush(c);
     HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, GetStockObject(WHITE_PEN));
-    RoundRect(dc, x - 11, y - 11, x + 12, y + 12, 7, 7);
+    ARoundRect(dc, x, x - 11, y - 11, x + 12, y + 12, 7);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(b);
@@ -3998,10 +4040,12 @@ static void DrawMap(HDC dc)
         if (rotate) {   // turned again only when something moved
             int tz = tilt ? g_cfg.z : -1;
             if (s_rotStamp != s_ringStamp || s_rotVx != vx || s_rotVy != vy || s_rotAngle != angle || s_rotTilt != tz) {
-                if (tilt)
+                if (tilt) {
                     TiltFrame(*tilt, vx, vy, angle);
-                else
+                    BuildingsFrame(*tilt, vx, vy, angle);
+                } else {
                     RotateRing(vx, vy, angle);
+                }
                 s_rotTilt = tz;
                 s_rotStamp = s_ringStamp;
                 s_rotVx = vx;
@@ -4051,7 +4095,8 @@ static void Tile(HDC dc, const RECT& r, COLORREF fill, COLORREF border, int radi
     HPEN pen = CreatePen(PS_SOLID, 2, border);
     HGDIOBJ ob = SelectObject(dc, brush);
     HGDIOBJ op = SelectObject(dc, pen);
-    RoundRect(dc, r.left + 1, r.top + 1, r.right - 1, r.bottom - 1, radius, radius);
+    RECT in = { r.left + 1, r.top + 1, r.right - 1, r.bottom - 1 };
+    RoundBox(dc, in, radius);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(pen);
@@ -4097,10 +4142,11 @@ static void StepperAt(HDC dc, const RECT& a, const RECT& b, int pressed, const w
     Text(dc, s_fontBig, kText, a.right, a.top, b.left, a.bottom, DT_CENTER, value);
 }
 
-// A row of the main settings page, its texts a little up to clear the tighter row's line
-static void MainRow(HDC dc, int i, const wchar_t* label, const wchar_t* sub, bool sep)
+// A row of the main settings page, its texts a little up to clear the tighter row's line (the maps' rows more)
+static void MainRow(HDC dc, int i, const wchar_t* label, const wchar_t* sub, bool sep, int rowH = kMainRowH)
 {
-    SetRow(dc, kSetRow0 + i * kMainRowH - 3, label, sub, sep, kMainRowH + 3);
+    int up = rowH < kMainRowH ? 6 : 3;
+    SetRow(dc, kSetRow0 + i * rowH - up, label, sub, sep, rowH + up);
 }
 
 static void Stepper(HDC dc, int prev, int next, const wchar_t* value)
@@ -4317,41 +4363,22 @@ static void DrawInfoSheet(HDC dc)
 // A globe (a region outside the former USSR: the user 2026-11-12) - a circle, its meridian and equator - at (x, y), r
 static void GlobeSign(HDC dc, int x, int y, int r, COLORREF c)
 {
-    HPEN pen = CreatePen(PS_SOLID, 2, c);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Ellipse(dc, x - r, y - r, x + r + 1, y + r + 1);
-    Ellipse(dc, x - r / 2, y - r, x + r / 2 + 1, y + r + 1);
+    RECT e = { x - r, y - r, x + r + 1, y + r + 1 }, m = { x - r / 2, y - r, x + r / 2 + 1, y + r + 1 };
     POINT eq[2] = { { x - r, y }, { x + r, y } };
-    Polyline(dc, eq, 2);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
+    Outlined(dc, 2, c, x, e, eq);
+    Outlined(dc, 2, c, x, m, NULL);   // the meridian
 }
 
-// A clock (the disk's copy older than the region's build: the user 2026-11-12) at (x, y), r
-static void OldSign(HDC dc, int x, int y, int r, COLORREF c)
-{
-    HPEN pen = CreatePen(PS_SOLID, 2, c);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Ellipse(dc, x - r, y - r, x + r + 1, y + r + 1);
-    POINT hands[3] = { { x, y - r + 3 }, { x, y }, { x + r - 3, y } };
-    Polyline(dc, hands, 3);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
-}
-
-// A region's row: its title (a globe before it when outside the former USSR), its size and state, two buttons -
-// from the maps' server and from the disk (its copy's date, a clock when older; none there - dimmed)
+// A region's row: its title (a globe before it when outside the former USSR), its size and state, its button
 static void MapsRow(HDC dc, int r, int i, const MapRegion& m)
 {
     static const wchar_t* kState[3] = { L"не найдена", L"есть новее", L"последняя версия" };
-    wchar_t t[96], sub[64], dl[32];
+    wchar_t t[96], sub[64];
     if (!MultiByteToWideChar(CP_UTF8, 0, m.title[0] ? m.title : m.name, -1, t, 96))
         t[0] = 0;
     t[95] = 0;
     int st = MapState(m);
-    int kb = m.fullKb ? m.fullKb : m.sizeKb;   // (whole from the disk: with its tiles)
+    int kb = m.fullKb ? m.fullKb : m.sizeKb;   // (whole: with its tiles)
     _snwprintf(sub, 64, Tr(L"%d,%d МБ · %s"), kb / 1024, kb % 1024 * 10 / 1024, kState[st]);
     sub[63] = 0;
     int y = kSetRow0 + r * kSetRowH, tx = m.foreign ? 92 : 64;
@@ -4376,26 +4403,12 @@ static void MapsRow(HDC dc, int r, int i, const MapRegion& m)
         FillRect(dc, &l, lb);
         DeleteObject(lb);
     }
-    for (int src = 0; src < 2; src++) {
-        const RECT& b = kRegCtl[(src ? R_DISK0 : R_ROW0) + r];
-        bool busy = MapsBusyRegion() == i && MapsBusySource() == src;
-        if (s_mapsConfirm == i * 2 + src) {
-            Tile(dc, b, kOrange, kOrange, 20);
-            Text(dc, s_fontLabel, kInk, b.left, b.top, b.right, b.bottom, DT_CENTER, L"ТОЧНО?");
-            continue;
-        }
-        if (src == MAPS_SRC_DISK && !m.diskKb && !busy) {   // (no copy on the disk)
-            Tile(dc, b, kInk, kInk, 20);
-            Text(dc, s_fontSmall, kTextDim, b.left, b.top, b.right, b.bottom, DT_CENTER, L"Я.ДИСК —");
-            continue;
-        }
-        if (src == MAPS_SRC_DISK)   // "Я.ДИСК 05.11"
-            _snwprintf(dl, 32, Tr(L"Я.ДИСК %.2S.%.2S"), m.diskDate + 8, m.diskDate + 5);
-        DrawCtl(dc, b, s_mapsPressed == (src ? R_DISK0 : R_ROW0) + r, src == MAPS_SRC_DISK ? s_fontSmall : s_fontLabel,
-                busy ? L"ОТМЕНА" : src == MAPS_SRC_DISK ? dl : L"СЕРВЕР");
-        if (src == MAPS_SRC_DISK && MapsDiskOld(m) && !busy)
-            OldSign(dc, b.left + 14, (b.top + b.bottom) / 2, 8, kOrange);
-    }
+    const RECT& b = kRegCtl[R_ROW0 + r];
+    if (s_mapsConfirm == i) {
+        Tile(dc, b, kOrange, kOrange, 20);
+        Text(dc, s_fontLabel, kInk, b.left, b.top, b.right, b.bottom, DT_CENTER, L"ТОЧНО?");
+    } else
+        DrawCtl(dc, b, s_mapsPressed == R_ROW0 + r, s_fontLabel, MapsBusyRegion() == i ? L"ОТМЕНА" : L"СКАЧАТЬ");
 }
 
 // A circle's arc round the button's middle, radius 11, clockwise from a0 degrees by step - 13 points (CE's GDI has no
@@ -4468,28 +4481,30 @@ static void MapsLine(HDC dc)   // the job's line, with the download's progress w
 static void MapsLook(HDC dc)
 {
     wchar_t s[64];
-    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM", true);
+    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_KIND_PREV], kMapsCtl[M_KIND_NEXT], s_mapsPressed - M_KIND_PREV,
               g_cfg.vector ? L"Оффлайн" : L"Онлайн");
     if (g_cfg.detail)
         wcscpy(s, L"меньше деталей — быстрее рисуется");
     else
         _snwprintf(s, 64, Tr(L"по скорости устройства: сейчас %s"), Tr(kDetailLow[VTileDetail()]));
-    MainRow(dc, 1, L"Детализация", s, true);
+    MainRow(dc, 1, L"Детализация", s, true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_DETAIL_PREV], kMapsCtl[M_DETAIL_NEXT], s_mapsPressed - M_DETAIL_PREV,
               kDetailNames[g_cfg.detail]);
-    MainRow(dc, 2, L"Пробки", g_cfg.trafficRoute ? L"только на проложенном маршруте" : L"на карте и на маршруте", true);
+    MainRow(dc, 2, L"3D-дома", L"в наклонном виде, оффлайн-карта", true, kMapsRowH);
+    StepperAt(dc, kMapsCtl[M_BLD_PREV], kMapsCtl[M_BLD_NEXT], s_mapsPressed - M_BLD_PREV, g_cfg.buildings3d ? L"Вкл" : L"Выкл");
+    MainRow(dc, 3, L"Пробки", g_cfg.trafficRoute ? L"только на проложенном маршруте" : L"на карте и на маршруте", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_TRF_PREV], kMapsCtl[M_TRF_NEXT], s_mapsPressed - M_TRF_PREV,
               g_cfg.trafficRoute ? L"Маршрут" : L"Везде");
-    MainRow(dc, 3, L"Светофоры", L"значки на карте, из скачанной области", true);
+    MainRow(dc, 4, L"Светофоры", L"значки на карте, из скачанной области", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_SIGNAL_PREV], kMapsCtl[M_SIGNAL_NEXT], s_mapsPressed - M_SIGNAL_PREV, g_cfg.layerSignals ? L"Вкл" : L"Выкл");
-    MainRow(dc, 4, L"Неровности", L"значки и предупреждение в пути", true);
+    MainRow(dc, 5, L"Неровности", L"значки и предупреждение в пути", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_BUMP_PREV], kMapsCtl[M_BUMP_NEXT], s_mapsPressed - M_BUMP_PREV, g_cfg.layerBumps ? L"Вкл" : L"Выкл");
     static const wchar_t* kDangerSet[DANGERS_COUNT] = { L"Выкл", L"Основные", L"Все" };
-    MainRow(dc, 5, L"Опасности", L"значки и предупреждение, New Navitel", true);
+    MainRow(dc, 6, L"Опасности", L"значки и предупреждение, New Navitel", true, kMapsRowH);
     StepperAt(dc, kMapsCtl[M_DANGER_PREV], kMapsCtl[M_DANGER_NEXT], s_mapsPressed - M_DANGER_PREV,
               kDangerSet[g_cfg.layerDangers]);
-    MainRow(dc, 6, L"Карты областей", L"маршрут и поиск без интернета", false);
+    MainRow(dc, 7, L"Карты областей", L"маршрут и поиск без интернета", false, kMapsRowH);
     DrawCtl(dc, kMapsCtl[M_REGIONS], s_mapsPressed == M_REGIONS, s_fontLabel, L"СКАЧАТЬ");
 }
 
@@ -4513,7 +4528,6 @@ static void DrawRegions(HDC dc)
     int ticked = 0;
     for (int i = 0; i < n && i < kSelMax; i++)
         ticked += s_mapsSel[i] ? 1 : 0;
-    DrawCtl(dc, kRegCtl[R_SRC], s_mapsPressed == R_SRC, s_fontLabel, s_mapsSrc == MAPS_SRC_DISK ? L"ИЗ: Я.ДИСК" : L"ИЗ: СЕРВЕР");
     if (MapsBusyRegion() >= 0)
         wcscpy(s, L"ОТМЕНА");
     else
@@ -4525,7 +4539,7 @@ static void DrawRegions(HDC dc)
 static void DrawMaps(HDC dc)
 {
     PageTop(dc, s_regions ? L"Карты областей" : L"Карта", s_mapsPressed == (s_regions ? R_BACK : M_BACK),
-            s_regions ? 412 : 400);
+            s_regions ? 412 : 408);
     if (s_regions)
         DrawRegions(dc);
     else
@@ -4546,6 +4560,8 @@ static void FmtDist(wchar_t* s, int cap, int m)
     s[cap - 1] = 0;
 }
 
+// The turn's sign (VestaCore VNavDrawTurn) as wide as r: not narrowed for the unit's pixels - that took a copy and a
+// squeeze of its box each frame (the user 2026-12-18: nothing that slows the drawing)
 static void DrawTurn(HDC dc, const RECT& r, int turn, COLORREF col = kText)
 {
     VNavDrawTurn(dc, r, turn, col);
@@ -4711,6 +4727,22 @@ static void DrawJunction(HDC dc, int top)
 }
 
 // The big card of the next manoeuvre at its place moved by (dx, dy): the sign, the distance, what to do, the street
+// VestaHome's map widget (492 x 276): the manoeuvre small at the top left (the user 2026-12-17: the full card took half
+// of the view) - the turn, the distance, the street in one line
+static void DrawGuideMini(HDC dc, int x, int y, const RouteInfo& ri)
+{
+    RECT p = { x, y, x + 200, y + 64 };
+    Card(dc, p, 18);
+    RECT sq = { x + 10, y + 10, x + 54, y + 54 };
+    Tile(dc, sq, kOrange, kOrange, 22);
+    DrawTurn(dc, sq, ri.turn, kInk);
+    wchar_t d[32], verb[112], street[112];
+    FmtDist(d, 32, ri.nextM);
+    Text(dc, s_fontStreet, kText, x + 64, y + 6, x + 194, y + 34, DT_LEFT, d);
+    VNavSplit(ri.text, verb, street, 112);
+    Text(dc, s_fontSmall, kTextDim, x + 64, y + 34, x + 194, y + 58, DT_LEFT, street[0] ? street : verb);
+}
+
 static void DrawGuideCard(HDC dc, int dx, int dy, const RouteInfo& ri)
 {
     wchar_t d[32], num[16];
@@ -4903,9 +4935,9 @@ static void DrawLimit(HDC dc, int cx, int cy, int v)
 {
     HBRUSH red = CreateSolidBrush(RGB(214, 30, 30)), white = CreateSolidBrush(RGB(255, 255, 255));
     HGDIOBJ ob = SelectObject(dc, red), op = SelectObject(dc, GetStockObject(NULL_PEN));
-    Ellipse(dc, cx - 21, cy - 21, cx + 22, cy + 22);
+    ABox(dc, Ellipse, cx, cx - 21, cy - 21, cx + 22, cy + 22);
     SelectObject(dc, white);
-    Ellipse(dc, cx - 15, cy - 15, cx + 16, cy + 16);
+    ABox(dc, Ellipse, cx, cx - 15, cy - 15, cx + 16, cy + 16);
     SelectObject(dc, op);
     SelectObject(dc, ob);
     DeleteObject(red);
@@ -4923,8 +4955,8 @@ static void CloseX(HDC dc, int x, int y, bool down)
     HPEN pen = CreatePen(PS_SOLID, 3, down ? kInk : kText);
     HGDIOBJ op = SelectObject(dc, pen);
     POINT a[2] = { { x + 13, y + 13 }, { x + 28, y + 28 } }, b2[2] = { { x + 28, y + 13 }, { x + 13, y + 28 } };
-    Polyline(dc, a, 2);
-    Polyline(dc, b2, 2);
+    APoly(dc, Polyline, x + 20, a, 2);
+    APoly(dc, Polyline, x + 20, b2, 2);
     SelectObject(dc, op);
     DeleteObject(pen);
 }
@@ -6334,7 +6366,7 @@ static void DrawLayersCard(HDC dc)
         HBRUSH knob = CreateSolidBrush(on ? kInk : kTextDim);
         HGDIOBJ ob = SelectObject(dc, knob), op = SelectObject(dc, GetStockObject(NULL_PEN));
         int kx = on ? t.right - 15 : t.left + 15;
-        Ellipse(dc, kx - 11, t.top + 4, kx + 12, t.bottom - 3);
+        ABox(dc, Ellipse, kx, kx - 11, t.top + 4, kx + 12, t.bottom - 3);
         SelectObject(dc, op);
         SelectObject(dc, ob);
         DeleteObject(knob);
@@ -6583,14 +6615,9 @@ static void LpAddress(wchar_t* title, wchar_t* sub)   // the long press's point:
 
 static void Magnifier(HDC dc, int x, int y, COLORREF c)   // the search's sign, centred on x, y
 {
-    HPEN pen = CreatePen(PS_SOLID, 3, c);
-    HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    Ellipse(dc, x - 9, y - 9, x + 6, y + 6);
-    MoveToEx(dc, x + 4, y + 4, NULL);
-    LineTo(dc, x + 10, y + 10);
-    SelectObject(dc, ob);
-    SelectObject(dc, op);
-    DeleteObject(pen);
+    RECT e = { x - 9, y - 9, x + 6, y + 6 };
+    POINT h[2] = { { x + 4, y + 4 }, { x + 10, y + 10 } };
+    Outlined(dc, 3, c, x, e, h);
 }
 
 static void DrawWhere(HDC dc)
@@ -7356,9 +7383,7 @@ static void VhTick()
     int x0 = g_cfg.mapX + (g_cfg.mapW - s_vhW) / 2, y0 = g_cfg.mapY + (g_cfg.mapH - s_vhH) / 2, stride = BackStride();
     if (guide) {
         y0 += (int)(g_cfg.mapH * kCarAhead) + 90 - s_vhH / 2;   // the car 90 px above the picture's bottom, over the trip
-        RouteInfo card = ri;
-        card.thenText = NULL;   // (no room for the next one here)
-        DrawGuideCard(dc, x0 + 12 - 16, y0 + 12 - 56, card);
+        DrawGuideMini(dc, x0 + 12, y0 + 12, ri);
         RECT trip = { x0 + 12, y0 + s_vhH - 60, x0 + s_vhW - 12, y0 + s_vhH - 8 };
         Card(dc, trip, 26);
         DrawTripColumns(dc, ri, x0 + s_vhW / 2 - 150, 150, trip.top + 3);
@@ -7851,6 +7876,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR cmdLine, int)
             *q = 0;
     }
     bool routeArg = cmdLine && (!wcsncmp(cmdLine, L"route\t", 6) || !wcsncmp(cmdLine, L"track\t", 6));
+#ifndef UNDER_CE
+    g_asp = cmdLine && wcsstr(cmdLine, L"/aspect");   // the unit's look on the PC's square pixels (aspect.h)
+#endif
     GetModuleFileName(NULL, g_dir, MAX_PATH);
     wchar_t* slash = wcsrchr(g_dir, L'\\');
     if (slash)
