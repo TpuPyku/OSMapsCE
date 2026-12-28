@@ -47,6 +47,8 @@ jobs:
   build:
     needs: list
     runs-on: ubuntu-latest
+    continue-on-error: true   # (the run is red only when a region fails in "again" too - 2026-12-28: every weekly run
+                              # was red though all the regions were built)
     strategy:
       fail-fast: false   # a region failing leaves the others (and its previous data in the catalog)
       max-parallel: 16   # (a region whole - its tiles cut, onto Yandex Disk - takes 40 min on average, 3 h the
@@ -54,6 +56,7 @@ jobs:
       matrix:
         region: ${{ fromJSON(needs.list.outputs.regions) }}
     env:
+      MAPS_TRIES: 3   # (a runner refused stays refused: 3 min, not 27 - "again" takes another runner)
       # the bucket in Yandex Object Storage (s3store.py; the user 2026-12-16: reachable with the white
       # lists) - the regions whole there; a copy on the own server (its mirror: the user 2026-12-18, the EU's users)
       YC_S3_KEY_ID: ${{ secrets.YC_S3_KEY_ID }}
@@ -75,7 +78,7 @@ jobs:
   # a new runner is a new address): their names from this run's failed jobs
   failed:
     needs: build
-    if: ${{ !cancelled() && needs.build.result == 'failure' }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}   # ("success" with failed regions too: continue-on-error)
     runs-on: ubuntu-latest
     outputs:
       regions: ${{ steps.f.outputs.regions }}
