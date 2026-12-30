@@ -1303,9 +1303,16 @@ static void FarRingChecks()
     Check(!SlotRedraw(s, 7, 9, 0x333, 0x22, false), "slot: its exact tile gone from the memory only - kept");
     Check(SlotRedraw(s, 7, 9, 0x333, 0x23, false), "slot: exact tile gone and the night or the traffic changed - drawn");
     Check(SlotRedraw(s, 7, 9, 0x333, 0x22, true), "slot: the exact tile changed (refined, new) - drawn");
+    Check(SlotHas(s, 7, 9) && !SlotHas(s, 8, 9) && !SlotHas(s, 7, 10) && !SlotHas(SlotShown(), 0, 0),
+          "slot: has its exact tile only");
+    s.stale = true;   // (the names' language, the detail changed)
+    Check(!SlotHas(s, 7, 9), "slot: stale - its tile loaded again");
+    Check(!SlotRedraw(s, 7, 9, 0x333, 0x22, false), "slot: stale - the old one kept till the new one comes");
+    Check(SlotRedraw(s, 7, 9, 0x111, 0x22, true), "slot: stale - the new one drawn, the same signature too");
     SlotShown coarse = { 7, 9, 0x111, 0x22, true, false };
     Check(SlotRedraw(coarse, 7, 9, 0x333, 0x22, false) && SlotRedraw(coarse, 7, 9, 0x333, 0x22, true),
           "slot: a coarser tile shown - drawn on any change");
+    Check(!SlotHas(coarse, 7, 9), "slot: a coarser one - the exact one still to load");
 }
 
 // The search's places fitted into the map beside its panel (design v3, the user 2026-11-02): the world's px at z0

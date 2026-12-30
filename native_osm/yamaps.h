@@ -458,7 +458,8 @@ void TiltWarp(const RingView* rings, int n, const Tilt& t, int w, int h, double 
 void RingAhead(double vx, double vy, double angleDeg, double d, double* x, double* y);   // d px ahead by the course
 // A ring's slot (main.cpp): the tile it shows, what it was drawn from (sig) and with (ctx: night, traffic), exact: the
 // tile of its own zoom (not a coarser one scaled)
-struct SlotShown { int x, y; DWORD sig, ctx; bool used, exact; };
+struct SlotShown { int x, y; DWORD sig, ctx; bool used, exact, stale; };   // stale: to load and draw anew
+bool SlotHas(const SlotShown& s, int x, int y);   // (x, y) shown exact and up to date: nothing to load for it
 bool SlotRedraw(const SlotShown& s, int x, int y, DWORD sig, DWORD ctx, bool exact);   // to show (x, y) as sig says
 struct CacheEntry;
 // The entry the memory's cap drops (cache.cpp's Trim): the least recently used of the base tiles and the traffic not

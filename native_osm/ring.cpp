@@ -183,15 +183,20 @@ void RingAhead(double vx, double vy, double angleDeg, double d, double* x, doubl
     *y = vy - d * cos(a);
 }
 
+bool SlotHas(const SlotShown& s, int x, int y)
+{
+    return s.used && s.exact && !s.stale && s.x == x && s.y == y;
+}
+
 // A slot showing its exact tile keeps it while only the memory let the tile go (the same night and traffic): a coarser
-// one would be worse, and the two rings' tiles don't all fit the memory cache at once
+// one would be worse, and the two rings' tiles don't all fit the memory cache at once; a stale one - till its new one comes
 bool SlotRedraw(const SlotShown& s, int x, int y, DWORD sig, DWORD ctx, bool exact)
 {
     if (!s.used || s.x != x || s.y != y)
         return true;
     if (s.exact && !exact && s.ctx == ctx)
         return false;
-    return s.sig != sig;
+    return s.stale || s.sig != sig;
 }
 
 // The memory's cap (the user 2026-11-02: in 3D the traffic was asked again and again - the rings' tiles, more than the

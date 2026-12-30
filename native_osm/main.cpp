@@ -1263,9 +1263,12 @@ static void ApplySettings()
 }
 
 // The base map's tiles out of memory, the view's ones loaded / downloaded again (another kind or palette).
+static void RingsStale();
+
 static void BaseRedraw()
 {
     CacheDropBase();
+    RingsStale();
     s_missKeys.n = 0;
     s_noParentKeys.n = 0;
     Ensure(REQ_USER);
@@ -2266,12 +2269,20 @@ static int Unshown(MapRequest* keys, int n)
         for (int r = 0; r < 2 && !shown; r++) {
             const Ring& g = r ? s_far : s_near;
             const SlotShown& sl = g.slot[Mod(k.y, g.n ? g.n : 1)][Mod(k.x, g.n ? g.n : 1)];
-            shown = g.bits && g.z == k.z && k.src == SRC_OSM && sl.used && sl.exact && sl.x == k.x && sl.y == k.y;
+            shown = g.bits && g.z == k.z && k.src == SRC_OSM && SlotHas(sl, k.x, k.y);
         }
         if (!shown)
             keys[m++] = k;
     }
     return m;
+}
+
+// The base map to be drawn anew (the names' language, the detail, raster <-> vector): the rings' tiles loaded again, the
+// shown ones kept till then (30.12: the shown ones were not loaded - the map without names after the language change)
+static void RingsStale()
+{
+    for (int i = 0; i < kFarRing * kFarRing; i++)
+        s_near.slot[i / kFarRing][i % kFarRing].stale = s_far.slot[i / kFarRing][i % kFarRing].stale = true;
 }
 
 // RGB565 -> night color: lightness inverted with hue and saturation kept (light background turns dark,
@@ -2544,6 +2555,7 @@ static int RingUpdate(Ring& r, HDC dc, double vx, double vy, double ex, double e
             sl.ctx = ctx;
             sl.exact = exact;
             sl.used = true;
+            sl.stale = false;
             s_ringStamp++;
         }
     if (rdc) {
