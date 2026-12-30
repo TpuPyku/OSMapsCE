@@ -569,6 +569,11 @@ Under the row's name is the map type. The "КАРТЫ" (Maps) button opens the "
   installation it is "Онлайн".
 - **Детализация** (Detail): for the vector map, "Авто" (Auto), "Полная" (Full), "Средняя" (Medium), "Быстрая" (Fast).
   Less detail draws faster. "Авто" chooses by the device's speed; the line under the row shows the current choice.
+- **3D-дома** (3D buildings): in the tilted view, on the offline map.
+- **Карты областей** (Region maps): the "СКАЧАТЬ" (Download maps) button ([section 3](#downloading-regions-on-the-device)).
+
+The "ПРОБКИ И ЗНАЧКИ" (Traffic and signs) button at the bottom opens the second page:
+
 - **Пробки** (Traffic): "Везде" (Everywhere: on the map and on the route line) or "Маршрут" (Route: only on the route
   laid).
 - **Светофоры** (Traffic lights): traffic light signs from a downloaded region. Off after installation.
@@ -576,7 +581,6 @@ Under the row's name is the map type. The "КАРТЫ" (Maps) button opens the "
 - **Опасности** (Dangers): road danger signs and the warning on the way: "Выкл" (Off), "Основные" (Main: bad road,
   dangerous turns and crossroads), "Все" (All: also pedestrian crossings and other dangers). "Основные" after
   installation.
-- **Карты областей** (Region maps): the "СКАЧАТЬ" (Download maps) button ([section 3](#downloading-regions-on-the-device)).
 
 Traffic lights, speed bumps and dangers can also be switched in the "Слои" (Layers) window on the map
 ([section 4](#4-the-screen)), cameras only there.

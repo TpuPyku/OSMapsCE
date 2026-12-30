@@ -371,20 +371,22 @@ static int  s_flSign = -1;   // the favourite whose sign is being chosen (the si
 // 2026-10-29: the graphs for the routes and the search without the internet) - the release's catalog by its titles,
 // kMapsRows a page, a row's button downloads it (the trunk roads after the first one), "ОТМЕНА" while it goes;
 // "ЗАГРУЗИТЬ" and "ОК" (the same again) asked "ТОЧНО?"
-// (eight rows, kMapsRowH: tighter than the main page's; the user 2026-11-22: the dangers' row, 2026-12-17: the 3D buildings')
-enum { kMapsRowH = 41 };
-enum { M_KIND_PREV, M_KIND_NEXT, M_DETAIL_PREV, M_DETAIL_NEXT, M_BLD_PREV, M_BLD_NEXT, M_TRF_PREV, M_TRF_NEXT, M_SIGNAL_PREV, M_SIGNAL_NEXT, M_BUMP_PREV,
-       M_BUMP_NEXT, M_DANGER_PREV, M_DANGER_NEXT, M_REGIONS, M_BACK, M_COUNT };
+// (two pages of four rows, the user 2026-12-30: eight on one were cramped; M_BACK is on both: the first page's ids up to
+// it, the second's - the traffic and the signs - from it)
+enum { kMapsRowH = 82 };
+enum { M_KIND_PREV, M_KIND_NEXT, M_DETAIL_PREV, M_DETAIL_NEXT, M_BLD_PREV, M_BLD_NEXT, M_REGIONS, M_SIGNS, M_BACK,
+       M_TRF_PREV, M_TRF_NEXT, M_SIGNAL_PREV, M_SIGNAL_NEXT, M_BUMP_PREV, M_BUMP_NEXT, M_DANGER_PREV, M_DANGER_NEXT, M_COUNT };
 static const RECT kMapsCtl[M_COUNT] = {
-    { 512, 78, 560, 114 }, { 712, 78, 760, 114 },     // the steppers: the kind, the detail, the 3D buildings
-    { 512, 119, 560, 155 }, { 712, 119, 760, 155 },
-    { 512, 160, 560, 196 }, { 712, 160, 760, 196 },
-    { 512, 201, 560, 237 }, { 712, 201, 760, 237 },   // the traffic: on the map / on the route alone
-    { 512, 242, 560, 278 }, { 712, 242, 760, 278 },   // the layers of a downloaded region: traffic lights, speed bumps,
-    { 512, 283, 560, 319 }, { 712, 283, 760, 319 },   // dangers
-    { 512, 324, 560, 360 }, { 712, 324, 760, 360 },
-    { 576, 365, 760, 401 },                            // the regions' page
-    { 8, 412, 80, 480 },                               // back to the settings
+    { 512, 92, 560, 136 }, { 712, 92, 760, 136 },     // the steppers: the kind, the detail, the 3D buildings
+    { 512, 174, 560, 218 }, { 712, 174, 760, 218 },
+    { 512, 256, 560, 300 }, { 712, 256, 760, 300 },
+    { 576, 338, 760, 382 },                            // the regions' page
+    { 520, 416, 784, 468 },                            // the second page
+    { 8, 412, 80, 480 },                               // back to the settings (to the first page)
+    { 512, 92, 560, 136 }, { 712, 92, 760, 136 },     // the traffic: on the map / on the route alone
+    { 512, 174, 560, 218 }, { 712, 174, 760, 218 },   // the layers of a downloaded region: traffic lights, speed bumps,
+    { 512, 256, 560, 300 }, { 712, 256, 760, 300 },   // dangers
+    { 512, 338, 560, 382 }, { 712, 338, 760, 382 },
 };
 enum { kMapsRows = 6 };
 // a row's button (R_ROW0: the store, its mirror when it fails - Yandex Disk gone, the user 2026-12-18); a row's title
@@ -404,6 +406,7 @@ enum { kSelMax = 256 };
 static bool s_mapsSel[kSelMax];   // the regions ticked (the catalog's order), downloaded by R_GETSEL
 static bool s_maps;            // the maps' screen over the settings
 static bool s_regions;         // ... its regions' page
+static bool s_mapSigns;        // ... its second page: the traffic and the signs
 static int  s_mapsPressed = -1, s_mapsPage;
 static int  s_mapsConfirm = -1;   // the region whose button asks "ТОЧНО?"
 
@@ -1352,7 +1355,7 @@ static void OnSettingsCtl(int id)
         return;
     case S_MAPS:
         s_maps = true;
-        s_regions = false;
+        s_regions = s_mapSigns = false;
         break;
     case S_BACK:
         s_settings = false;
@@ -1438,7 +1441,11 @@ static void OnMapsCtl(int id)
     case M_BUMP_NEXT:   g_cfg.layerBumps = !g_cfg.layerBumps; ConfigSave(); break;
     case M_DANGER_PREV: g_cfg.layerDangers = (g_cfg.layerDangers + DANGERS_COUNT - 1) % DANGERS_COUNT; ConfigSave(); break;
     case M_DANGER_NEXT: g_cfg.layerDangers = (g_cfg.layerDangers + 1) % DANGERS_COUNT; ConfigSave(); break;
-    case M_BACK:        s_maps = false; break;
+    case M_BACK:
+        s_maps = s_mapSigns;
+        s_mapSigns = false;
+        break;
+    case M_SIGNS:       s_mapSigns = true; break;
     case M_REGIONS:
         s_regions = true;
         s_mapsPage = 0;
@@ -1460,7 +1467,11 @@ static int HitRects(const RECT* r, int n, int x, int y)   // the first of the re
 
 static int HitMaps(int x, int y)
 {
-    return s_regions ? HitRects(kRegCtl, R_COUNT, x, y) : HitRects(kMapsCtl, M_COUNT, x, y);
+    if (s_regions)
+        return HitRects(kRegCtl, R_COUNT, x, y);
+    int first = s_mapSigns ? M_BACK : 0;
+    int id = HitRects(kMapsCtl + first, (s_mapSigns ? M_COUNT : M_BACK + 1) - first, x, y);
+    return id < 0 ? id : first + id;
 }
 
 // The GPS thread finished a port search.
@@ -1968,6 +1979,10 @@ static void Blit(HDC dc, const Image* im, int x, int y)
     SelectObject(src, old);
     DeleteDC(src);
 }
+
+#ifndef DT_END_ELLIPSIS   // (not in the SDK's headers; the unit's CE 6 draws it)
+#define DT_END_ELLIPSIS 0x00008000
+#endif
 
 struct TextArg { HFONT font; COLORREF color; const wchar_t* s; int w, h; UINT align; };
 
@@ -4155,10 +4170,14 @@ static void StepperAt(HDC dc, const RECT& a, const RECT& b, int pressed, const w
 }
 
 // A row of the main settings page, its texts a little up to clear the tighter row's line (the maps' rows more)
-static void MainRow(HDC dc, int i, const wchar_t* label, const wchar_t* sub, bool sep, int rowH = kMainRowH)
+static void MainRow(HDC dc, int i, const wchar_t* label, const wchar_t* sub, bool sep)
 {
-    int up = rowH < kMainRowH ? 6 : 3;
-    SetRow(dc, kSetRow0 + i * rowH - up, label, sub, sep, rowH + up);
+    SetRow(dc, kSetRow0 + i * kMainRowH - 3, label, sub, sep, kMainRowH + 3);
+}
+
+static void MapsLookRow(HDC dc, int i, const wchar_t* label, const wchar_t* sub)   // a row of the map's pages
+{
+    SetRow(dc, kSetRow0 + i * kMapsRowH + 12, label, sub, i < 3, kMapsRowH - 12);
 }
 
 static void Stepper(HDC dc, int prev, int next, const wchar_t* value)
@@ -4489,35 +4508,40 @@ static void MapsLine(HDC dc)   // the job's line, with the download's progress w
     Text(dc, s_fontSmall, busy ? kOrange : kTextDim, 36, 378, s_cw - 36, 404, DT_LEFT, s);
 }
 
-// The map's kind and the vector one's detail (the user 2026-10-30: as the device can draw it) - the page's top rows
+// The map's kind and the vector one's detail (the user 2026-10-30: as the device can draw it) - the first page
 static void MapsLook(HDC dc)
 {
     wchar_t s[64];
-    MainRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM", true, kMapsRowH);
+    MapsLookRow(dc, 0, L"Вид", g_cfg.vector ? L"оффлайн, OpenFreeMap" : L"онлайн, тайлы OSM");
     StepperAt(dc, kMapsCtl[M_KIND_PREV], kMapsCtl[M_KIND_NEXT], s_mapsPressed - M_KIND_PREV,
               g_cfg.vector ? L"Оффлайн" : L"Онлайн");
     if (g_cfg.detail)
         wcscpy(s, L"меньше деталей — быстрее рисуется");
     else
         _snwprintf(s, 64, Tr(L"по скорости устройства: сейчас %s"), Tr(kDetailLow[VTileDetail()]));
-    MainRow(dc, 1, L"Детализация", s, true, kMapsRowH);
+    MapsLookRow(dc, 1, L"Детализация", s);
     StepperAt(dc, kMapsCtl[M_DETAIL_PREV], kMapsCtl[M_DETAIL_NEXT], s_mapsPressed - M_DETAIL_PREV,
               kDetailNames[g_cfg.detail]);
-    MainRow(dc, 2, L"3D-дома", L"в наклонном виде, оффлайн-карта", true, kMapsRowH);
+    MapsLookRow(dc, 2, L"3D-дома", L"в наклонном виде, оффлайн-карта");
     StepperAt(dc, kMapsCtl[M_BLD_PREV], kMapsCtl[M_BLD_NEXT], s_mapsPressed - M_BLD_PREV, g_cfg.buildings3d ? L"Вкл" : L"Выкл");
-    MainRow(dc, 3, L"Пробки", g_cfg.trafficRoute ? L"только на проложенном маршруте" : L"на карте и на маршруте", true, kMapsRowH);
+    MapsLookRow(dc, 3, L"Карты областей", L"маршрут и поиск без интернета");
+    DrawCtl(dc, kMapsCtl[M_REGIONS], s_mapsPressed == M_REGIONS, s_fontLabel, L"СКАЧАТЬ");
+    DrawCtl(dc, kMapsCtl[M_SIGNS], s_mapsPressed == M_SIGNS, s_fontLabel, L"ПРОБКИ И ЗНАЧКИ");
+}
+
+static void MapsSigns(HDC dc)   // the second page: the traffic, the signs on the map
+{
+    MapsLookRow(dc, 0, L"Пробки", g_cfg.trafficRoute ? L"только на проложенном маршруте" : L"на карте и на маршруте");
     StepperAt(dc, kMapsCtl[M_TRF_PREV], kMapsCtl[M_TRF_NEXT], s_mapsPressed - M_TRF_PREV,
               g_cfg.trafficRoute ? L"Маршрут" : L"Везде");
-    MainRow(dc, 4, L"Светофоры", L"значки на карте, из скачанной области", true, kMapsRowH);
+    MapsLookRow(dc, 1, L"Светофоры", L"значки на карте, из скачанной области");
     StepperAt(dc, kMapsCtl[M_SIGNAL_PREV], kMapsCtl[M_SIGNAL_NEXT], s_mapsPressed - M_SIGNAL_PREV, g_cfg.layerSignals ? L"Вкл" : L"Выкл");
-    MainRow(dc, 5, L"Неровности", L"значки и предупреждение в пути", true, kMapsRowH);
+    MapsLookRow(dc, 2, L"Неровности", L"значки и предупреждение в пути");
     StepperAt(dc, kMapsCtl[M_BUMP_PREV], kMapsCtl[M_BUMP_NEXT], s_mapsPressed - M_BUMP_PREV, g_cfg.layerBumps ? L"Вкл" : L"Выкл");
     static const wchar_t* kDangerSet[DANGERS_COUNT] = { L"Выкл", L"Основные", L"Все" };
-    MainRow(dc, 6, L"Опасности", L"значки и предупреждение, New Navitel", true, kMapsRowH);
+    MapsLookRow(dc, 3, L"Опасности", L"значки и предупреждение, New Navitel");
     StepperAt(dc, kMapsCtl[M_DANGER_PREV], kMapsCtl[M_DANGER_NEXT], s_mapsPressed - M_DANGER_PREV,
               kDangerSet[g_cfg.layerDangers]);
-    MainRow(dc, 7, L"Карты областей", L"маршрут и поиск без интернета", false, kMapsRowH);
-    DrawCtl(dc, kMapsCtl[M_REGIONS], s_mapsPressed == M_REGIONS, s_fontLabel, L"СКАЧАТЬ");
 }
 
 // The regions' page: the catalog's rows, the job's line, the pages and "refresh"
@@ -4550,10 +4574,12 @@ static void DrawRegions(HDC dc)
 // Over the settings, as they look: the title, the clock, a panel with the rows; the map's page or the regions'
 static void DrawMaps(HDC dc)
 {
-    PageTop(dc, s_regions ? L"Карты областей" : L"Карта", s_mapsPressed == (s_regions ? R_BACK : M_BACK),
+    PageTop(dc, s_regions ? L"Карты областей" : s_mapSigns ? L"Пробки и значки" : L"Карта", s_mapsPressed == (s_regions ? R_BACK : M_BACK),
             s_regions ? 412 : 408);
     if (s_regions)
         DrawRegions(dc);
+    else if (s_mapSigns)
+        MapsSigns(dc);
     else
         MapsLook(dc);
 }
@@ -5473,8 +5499,8 @@ static void DrawHitRow(HDC dc, int i, const SearchHit& h, double lon, double lat
     double dx = (h.lon - lon) * 111320 * cos(lat * M_PI / 180), dy = (h.lat - lat) * 110540;
     wchar_t d[32];
     FmtDist(d, 32, (int)sqrt(dx * dx + dy * dy));
-    Text(dc, s_fontLabel, kText, r.left + 44, r.top + 6, r.right - 64, r.top + 34, DT_LEFT, h.name);
-    Text(dc, s_fontSmall, kTextDim, r.left + 44, r.top + 34, r.right - 64, r.bottom - 6, DT_LEFT, h.sub);
+    Text(dc, s_fontLabel, kText, r.left + 44, r.top + 6, r.right - 64, r.top + 34, DT_LEFT | DT_END_ELLIPSIS, h.name);
+    Text(dc, s_fontSmall, kTextDim, r.left + 44, r.top + 34, r.right - 64, r.bottom - 6, DT_LEFT | DT_END_ELLIPSIS, h.sub);
     Text(dc, s_fontSmall, kTextDim, r.right - 70, r.top, r.right - 8, r.bottom, DT_RIGHT, d);
 }
 

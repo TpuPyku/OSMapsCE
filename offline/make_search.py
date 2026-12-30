@@ -2,7 +2,8 @@
 
     python make_search.py <region>.osm.pbf <out>/search.idx
 
-Places (towns, villages, suburbs), streets (by name and settlement: the nearest place whose reach holds the street),
+Places (towns, villages, suburbs), streets (by name and settlement: its houses' addr:city, else
+the nearest place whose reach holds the street),
 their houses (addr:street + addr:housenumber, nodes and buildings), named places to go (fuel, shops, food, health...).
 The names are matched by their normalized form (see norm(): offsearch.cpp's Norm() must do the same). The file
 (little endian, offsets in bytes from the start):
@@ -177,25 +178,44 @@ class Settlements:
         return best
 
 
-def street_table(parts_by_name, city_of):
+class StreetCity:
+    """A street's settlement at a point: addr:city of its nearest house (within 2 km, a settlement of the map), else
+    city_of. By the places' centres alone Moscow's east was Reutov's (the user 2026-12-30: 15-я Парковая)."""
+    def __init__(self, places, addrs, city_of):
+        self.city_of = city_of
+        known = {p[2] for p in places if p[3] <= 3}
+        self.grid = {}   # (street, 0.02 degree cell) -> [(lat, lon, city)]
+        for la, lo, st, _, city in addrs:
+            if city in known:
+                self.grid.setdefault((st, int(la * 50), int(lo * 50)), []).append((la, lo, city))
+
+    def of(self, name, lat, lon):
+        cy, cx = int(lat * 50), int(lon * 50)
+        near = [(dist_m(lat, lon, h[0], h[1]), h[2]) for y in range(cy - 1, cy + 2) for x in range(cx - 2, cx + 3)
+                for h in self.grid.get((name, y, x), ())]
+        d, city = min(near, default=(1e18, ''))
+        return city if d <= 2000 else self.city_of(lat, lon)
+
+
+def street_table(parts_by_name, street_city):
     """(name, settlement) -> (lat, lon, length) of its longest part's middle."""
     streets = {}
     for nm, parts in parts_by_name.items():
         for la, lo, length in parts:
-            key = (nm, city_of(la, lo))
+            key = (nm, street_city(nm, la, lo))
             cur = streets.get(key)
             if cur is None or length > cur[2]:
                 streets[key] = (la, lo, length)
     return streets
 
 
-def attach_houses(addrs, streets, city_of):
+def attach_houses(addrs, streets, street_city):
     """The houses onto their street (by name and settlement; else the nearest of that name; else a street made)."""
     houses, by_name = {}, {}
     for k in streets:
         by_name.setdefault(k[0], []).append(k)
     for la, lo, st, hn, city in addrs:
-        key = (st, city or city_of(la, lo))
+        key = (st, city or street_city(st, la, lo))
         if key not in streets:
             cands = by_name.get(st)
             if cands:
@@ -220,11 +240,11 @@ def street_rows(streets, houses, S):
     return srows, hrows, sidx
 
 
-def poi_rows(pois, sidx, city_of, S):
+def poi_rows(pois, sidx, city_of, S, street_city):
     rows = []
     for la, lo, nm, what, st, hn, _ in pois:
         c = city_of(la, lo)
-        s = sidx.get((st, c), 0xFFFFFFFF) if st else 0xFFFFFFFF
+        s = sidx.get((st, street_city(st, la, lo)), 0xFFFFFFFF) if st else 0xFFFFFFFF
         rows.append((int(la * 1e6), int(lo * 1e6), S.add(nm), S.add(norm(nm)), S.add(c), S.add(what), s, S.add(hn)))
     return rows
 
@@ -288,12 +308,13 @@ def build(src, out):
     r = Reader()
     r.apply_file(src, locations=True)
     city_of = Settlements(r.places).city_of
-    streets = street_table(r.streets, city_of)
-    houses = attach_houses(r.addrs, streets, city_of)
+    street_city = StreetCity(r.places, r.addrs, city_of).of
+    streets = street_table(r.streets, street_city)
+    houses = attach_houses(r.addrs, streets, street_city)
     S = Strings()
     srows, hrows, sidx = street_rows(streets, houses, S)
     prows = [(int(p[0] * 1e6), int(p[1] * 1e6), S.add(p[2]), S.add(norm(p[2])), p[3]) for p in r.places]
-    orows = poi_rows(r.pois, sidx, city_of, S)
+    orows = poi_rows(r.pois, sidx, city_of, S, street_city)
     ru = ru_rows(r, sidx, city_of, S)
     size = write(out, S, prows, srows, hrows, orows, house_grid(hrows), ru)
     print('places %d, streets %d, houses %d, pois %d (Russian names %d), strings %.1f MB; file %.1f MB' % (

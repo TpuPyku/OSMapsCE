@@ -1235,6 +1235,22 @@ class Tools(unittest.TestCase):
         self.assertEqual(make_search.ru_of({'name': '\u5317', 'int_name': 'Bei'}), '\u0411\u0435\u0439')
         self.assertEqual(make_search.ru_of({'name': '\u5317'}), '')
 
+    def test_search_street_city(self):
+        """A street's settlement by its houses' addr:city; none near, or not a settlement of the map - by the centres."""
+        places = [(55.75, 37.62, 'Москва', 0, ''), (55.76, 37.86, 'Реутов', 1, '')]
+        by_centre = make_search.Settlements(places).city_of
+        self.assertEqual(by_centre(55.80, 37.845), 'Реутов')
+        addrs = [(55.801, 37.846, 'Парковая', '1', 'Москва'), (55.801, 37.846, 'Лесная', '1', 'г. Москва'),
+                 (55.800, 37.860, 'Парковая', '2', 'Реутов'), (55.801, 37.800, 'Новая', '1', 'Москва')]
+        of = make_search.StreetCity(places, addrs, by_centre).of
+        self.assertEqual(of('Парковая', 55.80, 37.845), 'Москва')
+        self.assertEqual(of('Парковая', 55.80, 37.859), 'Реутов')
+        self.assertEqual(of('Лесная', 55.80, 37.845), 'Реутов')
+        self.assertEqual(of('Новая', 55.80, 37.845), 'Реутов')   # over 2 km from its houses
+        streets = make_search.street_table({'Парковая': [(55.80, 37.845, 1.0)]}, of)
+        self.assertEqual(list(streets), [('Парковая', 'Москва')])
+        self.assertEqual(list(make_search.attach_houses(addrs[:1], streets, of)), [('Парковая', 'Москва')])
+
     def test_search_building_address(self):
         """A building's address (a way, not a node): its house at the building's centre."""
         osm = os.path.join(self.tmp, 'building.osm')

@@ -124,6 +124,8 @@ GPS не найден на COM1…COM9	No GPS found on COM1…COM9
 маршрут и поиск без интернета	routes and search without internet
 СКАЧАТЬ	DOWNLOAD MAPS
 СКАЧАТЬ (%d)	DOWNLOAD (%d)
+ПРОБКИ И ЗНАЧКИ	TRAFFIC AND SIGNS
+Пробки и значки	Traffic and signs
 %d м	%d m
 %d,%d км	%d.%d km
 %d км	%d km
